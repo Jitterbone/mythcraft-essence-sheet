@@ -336,7 +336,7 @@ Hooks.once("init", () => {
                             message.flags?.mythcraft?.isDamage ||
                             message.rolls?.some(r => r.constructor?.name === "DamageRoll" || r.class === "DamageRoll" || r.options?.isDamage || r.options?.type === "damage" || r.options?.type === "healing") ||
                             root.querySelector(".apply-damage-btn, .apply-healing-btn") ||
-                            (/^\s*damage\s*roll/i.test(message.flavor || "") || /^\s*critical\s*damage/i.test(message.flavor || "") || /\bhealing\b/i.test(message.flavor || ""));
+                            (/^\s*damage\s*roll/i.test(message.flavor || "") || /^\s*critical\s*damage/i.test(message.flavor || "") || /^\s*healing\s*roll/i.test(message.flavor || "") || /\s-\s*healing\b/i.test(message.flavor || ""));
 
     if (isDamageMessage) {
       // Prevent duplicate or redundant "Roll Damage" buttons inside a Damage Roll card

@@ -23,6 +23,7 @@ import { initLuckPointReroll } from "./features/luck-points.mjs";
 import { initPermissionsFix } from "./features/permissions-fix.mjs";
 import LevelUpDialog from "./apps/level-up-dialog.mjs";
 import { registerSettings, applySheetScale } from "./settings.mjs";
+import { escapeHTML, escapeRegExp } from "./utils/security.mjs";
 
 import { findTagDefinition, getActiveTagsLibrary, syncCustomTagsToSystem, patchTagInputElement } from "./data/tags-library.mjs";
 import { getEnrichedItemTags, getActorCritHit, getActorCritFail, hasAstoundingCritical, makeExplodingDiceFormula, rollItemDamage, executeSpellUpchargeFromChat, computeUpchargedFormula, postSpellDescriptionCard, buildSpellLibraryChatControlsHTML, rollSpellItem, rollWeaponItem } from "./sheets/essence-character-sheet.mjs";
@@ -298,9 +299,10 @@ Hooks.once("init", () => {
       }
 
       for (const [abbr, fullName] of Object.entries(abbrMap)) {
-        const re = new RegExp(`^\\s*${abbr}\\s+check\\b`, "i");
+        const escapedAbbr = escapeRegExp(abbr);
+        const re = new RegExp(`^\\s*${escapedAbbr}\\s+check\\b`, "i");
         text = text.replace(re, `${fullName} Check`);
-        const reMid = new RegExp(`\\b${abbr}\\s+check\\b`, "gi");
+        const reMid = new RegExp(`\\b${escapedAbbr}\\s+check\\b`, "gi");
         text = text.replace(reMid, `${fullName} Check`);
       }
 
@@ -691,7 +693,7 @@ Hooks.once("init", () => {
       targetHeader = document.createElement("div");
       targetHeader.className = "essence-chat-card-header";
       const titleText = message.flavor || diceFlavorEl?.textContent?.trim() || (item ? `${item.name}` : "Attack Roll");
-      targetHeader.innerHTML = `<h4 class="card-roll-title">${titleText}</h4>`;
+      targetHeader.innerHTML = `<h4 class="card-roll-title">${escapeHTML(titleText)}</h4>`;
       if (diceRollEl) {
         diceRollEl.prepend(targetHeader);
       } else {
@@ -874,7 +876,7 @@ Hooks.once("init", () => {
     if (fallbackDmg.length > 0) {
       const primary = fallbackDmg[0];
       const isHeal = Boolean(primary.isHeal || primary.type === "heal");
-      const dmgLabel = fallbackDmg.map(d => `${d.formula} ${d.type || ""}`.trim()).join(" + ");
+      const dmgLabel = escapeHTML(fallbackDmg.map(d => `${d.formula} ${d.type || ""}`.trim()).join(" + "));
       const btnWrap = document.createElement("div");
       btnWrap.className = "chat-damage-action-wrap revealed";
       btnWrap.style.marginTop = "6px";
@@ -882,8 +884,8 @@ Hooks.once("init", () => {
         <button type="button" class="essence-chat-damage-btn ${isCrit ? "crit-damage-btn" : ""}"
                 data-action="rollEssenceDamage"
                 data-is-crit="${isCrit ? "true" : "false"}"
-                data-item-id="${item.id}"
-                data-actor-id="${actor.id}">
+                data-item-id="${escapeHTML(item.id)}"
+                data-actor-id="${escapeHTML(actor.id)}">
           <i class="fas fa-${isHeal ? "heart-pulse" : (isCrit ? "burst" : "dice-d20")}"></i>
           <span>${isHeal ? `Roll Healing (${dmgLabel})` : `${isCrit ? "Roll Critical Damage" : "Roll Damage"} (${dmgLabel})`}</span>
         </button>
@@ -1596,6 +1598,10 @@ document.addEventListener("click", async (event) => {
     }
 
     if (actor && item) {
+      if (!actor.isOwner && !game.user?.isGM) {
+        ui.notifications?.warn("You do not have permission to act for this character.");
+        return;
+      }
       const isCrit = damageBtn.dataset.isCrit === "true" || event.shiftKey;
       let rollMode = message?.blind ? "blindroll" : (message?.whisper?.length ? "gmroll" : null);
       if (!rollMode) {
@@ -1633,6 +1639,10 @@ document.addEventListener("click", async (event) => {
     }
 
     if (actor && item && optionId) {
+      if (!actor.isOwner && !game.user?.isGM) {
+        ui.notifications?.warn("You do not have permission to act for this character.");
+        return;
+      }
       let rollMode = message?.blind ? "blindroll" : (message?.whisper?.length ? "gmroll" : null);
       if (!rollMode) {
         rollMode = game.settings.settings.has("core.messageMode")
@@ -1673,6 +1683,10 @@ document.addEventListener("click", async (event) => {
     const actorId = restBtn.dataset.actorId || restBtn.closest("[data-actor-id]")?.dataset.actorId;
     const actor = actorId ? game.actors.get(actorId) : (canvas.tokens.controlled[0]?.actor || game.user.character);
     if (actor) {
+      if (!actor.isOwner && !game.user?.isGM) {
+        ui.notifications?.warn("You do not have permission to act for this character.");
+        return;
+      }
       new RestDialog({ document: actor }).render(true);
     } else {
       ui.notifications.warn("Please select a character token or open a character sheet to rest.");
@@ -1686,9 +1700,14 @@ document.addEventListener("click", async (event) => {
     event.preventDefault();
     event.stopPropagation();
     const actorId = refundBtn.dataset.actorId;
-    const amount = Number(refundBtn.dataset.amount || 1);
+    const rawAmount = Number(refundBtn.dataset.amount || 1);
+    const amount = Number.isFinite(rawAmount) && rawAmount > 0 ? Math.min(rawAmount, 999) : 0;
     const actor = actorId ? game.actors.get(actorId) : null;
-    if (actor) {
+    if (actor && amount > 0) {
+      if (!actor.isOwner && !game.user?.isGM) {
+        ui.notifications?.warn("You do not have permission to act for this character.");
+        return;
+      }
       await refundSP(actor, amount);
     }
     return;
@@ -1729,6 +1748,10 @@ document.addEventListener("click", async (event) => {
     for (const token of selectedTokens) {
       const actor = token.actor;
       if (!actor) continue;
+      if (!actor.isOwner && !game.user?.isGM) {
+        ui.notifications?.warn(`You do not have permission to modify ${actor.name}.`);
+        continue;
+      }
       await applyActorDamage(actor, amount, {
         type: damageType,
         attackerActor,
@@ -1745,6 +1768,7 @@ document.addEventListener("click", async (event) => {
     event.preventDefault();
     event.stopPropagation();
     const amount = Number(applyHealBtn.dataset.amount || applyHealBtn.dataset.total || 0);
+    if (!Number.isFinite(amount) || amount <= 0) return;
     const selectedTokens = canvas.tokens?.controlled || [];
 
     if (selectedTokens.length === 0) {
@@ -1755,6 +1779,10 @@ document.addEventListener("click", async (event) => {
     for (const token of selectedTokens) {
       const actor = token.actor;
       if (!actor) continue;
+      if (!actor.isOwner && !game.user?.isGM) {
+        ui.notifications?.warn(`You do not have permission to modify ${actor.name}.`);
+        continue;
+      }
       const curHp = Number(actor.system?.hp?.value ?? 0);
       const maxHp = Number(actor.system?.hp?.max ?? curHp);
       const newHp = Math.min(maxHp, curHp + amount);
@@ -1789,8 +1817,8 @@ document.addEventListener("change", (event) => {
   const previewFormula = opt.formulaOverride
     ? opt.formulaOverride
     : computeUpchargedFormula(opt.baseFormula, opt.bonusDicePerStack, stacks);
-  const btnActionLabel = opt.isHeal
+  const btnActionLabel = escapeHTML(opt.isHeal
     ? `Roll Upcharged Healing (${previewFormula})`
-    : `Roll Upcharged Damage (${previewFormula})`;
+    : `Roll Upcharged Damage (${previewFormula})`);
   rollBtn.innerHTML = `<i class="fas fa-${opt.isHeal ? "heart-circle-plus" : "fire-flame-curved"}"></i> ${btnActionLabel}`;
 });

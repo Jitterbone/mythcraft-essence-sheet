@@ -22,6 +22,7 @@ import { getTalentGrantsAndPicks } from "../data/talent-library.mjs";
 import TalentSkillAllocationDialog from "../apps/talent-skill-dialog.mjs";
 import { getTalentSkillPointGrant, SKILL_REGISTRY } from "../data/talent-skill-grants.mjs";
 import SecondSkinChoiceDialog, { isSecondSkinTalent } from "../apps/second-skin-dialog.mjs";
+import { escapeHTML } from "../utils/security.mjs";
 import {
   CANONICAL_TALENTS,
   NORMALIZED_CANONICAL_TALENTS,
@@ -605,7 +606,7 @@ export async function rollItemDamage(actor, item, { isCrit = false, rollMode = n
  * @returns {string}
  */
 export function computeUpchargedFormula(baseFormula, bonusDicePerStack, stacks = 1) {
-  const count = Math.max(1, Number(stacks) || 1);
+  const count = Math.min(20, Math.max(1, parseInt(stacks, 10) || 1));
   if (!bonusDicePerStack) return baseFormula || "1d6";
   const bonusMatch = String(bonusDicePerStack).trim().match(/^(\d+)d(\d+)$/i);
   const baseMatch = String(baseFormula || "").trim().match(/^(\d+)d(\d+)(.*)$/i);
@@ -633,14 +634,14 @@ export function buildSpellLibraryChatControlsHTML(actor, item, libEntry, scaling
   const prereqStatus = checkSpellPrerequisite(actor, libEntry || item);
   const prereqBannerHTML = (!prereqStatus.met && prereqStatus.note)
     ? `<div class="spell-chat-prereq-unmet" style="margin:6px 0; padding:5px 8px; background:rgba(220, 38, 38, 0.22); border:1px solid #ef4444; border-radius:4px; color:#fca5a5; font-size:11px; font-weight:700;">
-        <i class="fas fa-exclamation-triangle"></i> ${prereqStatus.note}
+        <i class="fas fa-exclamation-triangle"></i> ${escapeHTML(prereqStatus.note)}
        </div>`
     : "";
 
   const scalingBannerHTML = (scalingInfo?.activeScalingNotes?.length > 0)
     ? `<div class="spell-chat-scaling-banner" style="margin:6px 0; padding:5px 8px; background:rgba(36, 105, 117, 0.28); border:1px solid #38bdf8; border-radius:4px; color:#bae6fd; font-size:11px;">
         <strong style="color:#facc15;"><i class="fas fa-arrow-up-right-dots"></i> Active Power Scaling:</strong>
-        <span>${scalingInfo.activeScalingNotes.join(" • ")}</span>
+        <span>${scalingInfo.activeScalingNotes.map(n => escapeHTML(n)).join(" • ")}</span>
        </div>`
     : "";
 
@@ -670,14 +671,14 @@ export function buildSpellLibraryChatControlsHTML(actor, item, libEntry, scaling
   if (includeBaseDamageBtn && effectiveDmg.length > 0) {
     const primary = effectiveDmg[0];
     const isHeal = Boolean(primary.isHeal || primary.type === "heal");
-    const dmgLabel = effectiveDmg.map(d => `${d.formula} ${d.type || ""}`.trim()).join(" + ");
+    const dmgLabel = escapeHTML(effectiveDmg.map(d => `${d.formula} ${d.type || ""}`.trim()).join(" + "));
     baseDamageBtnHTML = `
       <div class="chat-damage-action-wrap revealed" style="margin-top:6px;">
         <button type="button" class="essence-chat-damage-btn ${isCrit ? "crit-damage-btn" : ""}"
                 data-action="rollEssenceDamage"
                 data-is-crit="${isCrit ? "true" : "false"}"
-                data-item-id="${item.id}"
-                data-actor-id="${actor.id}">
+                data-item-id="${escapeHTML(item.id)}"
+                data-actor-id="${escapeHTML(actor.id)}">
           <i class="fas fa-${isHeal ? "heart-pulse" : (isCrit ? "burst" : "dice-d20")}"></i>
           <span>${isHeal ? `Roll Healing (${dmgLabel})` : `${isCrit ? "Roll Critical Damage" : "Roll Damage"} (${dmgLabel})`}</span>
         </button>
@@ -705,26 +706,26 @@ export function buildSpellLibraryChatControlsHTML(actor, item, libEntry, scaling
           if (opt.apCost > 0) sCost.push(`-${opt.apCost * s} AP`);
           opts.push(`<option value="${s}">${s}x (${sCost.join(", ")})</option>`);
         }
-        stackSelectHTML = `<select class="essence-upcharge-stacks" data-option-id="${opt.id}" style="background:#0f172a; color:#facc15; border:1px solid #3a7a7f; border-radius:4px; padding:3px 6px; font-size:11px; font-weight:700; width:auto !important; flex:0 0 auto; height:26px;">${opts.join("")}</select>`;
+        stackSelectHTML = `<select class="essence-upcharge-stacks" data-option-id="${escapeHTML(opt.id)}" style="background:#0f172a; color:#facc15; border:1px solid #3a7a7f; border-radius:4px; padding:3px 6px; font-size:11px; font-weight:700; width:auto !important; flex:0 0 auto; height:26px;">${opts.join("")}</select>`;
       }
 
       if (opt.isDamageUpcharge) {
         const previewFormula = opt.formulaOverride
           ? opt.formulaOverride
           : computeUpchargedFormula(opt.baseFormula, opt.bonusDicePerStack, 1);
-        const btnActionLabel = opt.isHeal ? `Roll Upcharged Healing (${previewFormula})` : `Roll Upcharged Damage (${previewFormula})`;
+        const btnActionLabel = escapeHTML(opt.isHeal ? `Roll Upcharged Healing (${previewFormula})` : `Roll Upcharged Damage (${previewFormula})`);
         return `
           <div class="essence-upcharge-row" style="display:flex; flex-direction:column; gap:5px; margin-top:5px; padding:6px 8px; background:rgba(15, 23, 42, 0.75); border:1px solid rgba(250, 204, 21, 0.4); border-radius:4px; box-sizing:border-box; width:100%;">
             <div style="font-size:11.5px; color:#fef08a; line-height:1.3; width:100%; word-break:normal; overflow-wrap:break-word;">
-              <strong>${opt.label}</strong> <span style="color:#94a3b8; font-weight:600;">(${costLabel})</span>
+              <strong>${escapeHTML(opt.label)}</strong> <span style="color:#94a3b8; font-weight:600;">(${escapeHTML(costLabel)})</span>
             </div>
             <div style="display:flex; align-items:center; gap:6px; width:100%; box-sizing:border-box;">
               ${stackSelectHTML}
               <button type="button" class="essence-upcharge-roll-btn"
                       data-action="rollSpellUpcharge"
-                      data-actor-id="${actor.id}"
-                      data-item-id="${item.id}"
-                      data-option-id="${opt.id}"
+                      data-actor-id="${escapeHTML(actor.id)}"
+                      data-item-id="${escapeHTML(item.id)}"
+                      data-option-id="${escapeHTML(opt.id)}"
                       data-is-crit="${isCrit ? "true" : "false"}"
                       style="flex:1 1 auto; min-width:0; width:auto !important; display:inline-flex; align-items:center; justify-content:center; gap:5px; background:linear-gradient(135deg, #b45309 0%, #78350f 100%); color:#fef3c7; border:1px solid #f59e0b; border-radius:4px; padding:4px 8px; font-size:11px; font-weight:700; cursor:pointer; height:26px; box-sizing:border-box;">
                 <i class="fas fa-${opt.isHeal ? "heart-circle-plus" : "fire-flame-curved"}" style="flex-shrink:0;"></i>
@@ -737,15 +738,15 @@ export function buildSpellLibraryChatControlsHTML(actor, item, libEntry, scaling
         return `
           <div class="essence-upcharge-row" style="display:flex; flex-direction:column; gap:5px; margin-top:5px; padding:6px 8px; background:rgba(15, 23, 42, 0.75); border:1px solid rgba(56, 189, 248, 0.4); border-radius:4px; box-sizing:border-box; width:100%;">
             <div style="font-size:11.5px; color:#e0f2fe; line-height:1.3; width:100%; word-break:normal; overflow-wrap:break-word;">
-              <strong>${opt.label}</strong> <span style="color:#94a3b8; font-weight:600;">(${costLabel})</span>
+              <strong>${escapeHTML(opt.label)}</strong> <span style="color:#94a3b8; font-weight:600;">(${escapeHTML(costLabel)})</span>
             </div>
             <div style="display:flex; align-items:center; gap:6px; width:100%; box-sizing:border-box;">
               ${stackSelectHTML}
               <button type="button" class="essence-upcharge-apply-btn"
                       data-action="applySpellUpcharge"
-                      data-actor-id="${actor.id}"
-                      data-item-id="${item.id}"
-                      data-option-id="${opt.id}"
+                      data-actor-id="${escapeHTML(actor.id)}"
+                      data-item-id="${escapeHTML(item.id)}"
+                      data-option-id="${escapeHTML(opt.id)}"
                       style="flex:1 1 auto; min-width:0; width:auto !important; display:inline-flex; align-items:center; justify-content:center; gap:5px; background:linear-gradient(135deg, #0369a1 0%, #0c4a6e 100%); color:#e0f2fe; border:1px solid #38bdf8; border-radius:4px; padding:4px 8px; font-size:11px; font-weight:700; cursor:pointer; height:26px; box-sizing:border-box;">
                 <i class="fas fa-bolt" style="flex-shrink:0;"></i>
                 <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Spend &amp; Upcharge</span>
@@ -761,14 +762,14 @@ export function buildSpellLibraryChatControlsHTML(actor, item, libEntry, scaling
         <div style="font-size:10px; font-weight:700; text-transform:uppercase; color:#facc15; letter-spacing:0.5px; margin-bottom:2px;">
           <i class="fas fa-bolt"></i> Upcharge Available (Requirements Met)
         </div>
-        ${rawUpchargeText ? `<div style="font-size:11px; color:#cbd5e1; margin-bottom:4px;">${rawUpchargeText}</div>` : ""}
+        ${rawUpchargeText ? `<div style="font-size:11px; color:#cbd5e1; margin-bottom:4px;">${escapeHTML(rawUpchargeText)}</div>` : ""}
         ${rowsHTML}
       </div>
     `;
   } else if (rawUpchargeText) {
     upchargeSectionHTML = `
       <div class="spell-chat-upcharge-info" style="margin-top:6px; padding:4px 8px; background:rgba(15, 23, 42, 0.5); border-left:3px solid #64748b; border-radius:3px; font-size:11px; color:#94a3b8;">
-        <strong style="color:#cbd5e1;">Upcharge / Special:</strong> ${rawUpchargeText}
+        <strong style="color:#cbd5e1;">Upcharge / Special:</strong> ${escapeHTML(rawUpchargeText)}
       </div>
     `;
   }
@@ -794,7 +795,8 @@ export async function executeSpellUpchargeFromChat(actor, item, optionId, stacks
     return;
   }
 
-  const count = Math.max(1, Number(stacks) || 1);
+  const maxAllowedStacks = opt.repeatable ? (Number(opt.maxStacks) || 10) : 1;
+  const count = Math.min(maxAllowedStacks, Math.max(1, parseInt(stacks, 10) || 1));
   const totalSp = (opt.spCost || 0) * count;
   const totalAp = (opt.apCost || 0) * count;
 

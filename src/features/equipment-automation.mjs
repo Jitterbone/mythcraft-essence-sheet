@@ -20,6 +20,7 @@ import {
   getCombinedDamageBonusFormula,
   getWeaponFilteredApcReduction,
 } from "./active-effect-engine.mjs";
+import { safeEvalMath } from "../utils/security.mjs";
 
 /**
  * Safely parse a signed or unsigned number from string or number inputs.
@@ -1335,16 +1336,8 @@ export function evaluateDefenseFormula(formula, rollData = {}, defaultFormula = 
   });
 
   try {
-    const sanitized = normalized
-      .replace(/max\(/g, "Math.max(")
-      .replace(/min\(/g, "Math.min(")
-      .replace(/floor\(/g, "Math.floor(")
-      .replace(/ceil\(/g, "Math.ceil(")
-      .replace(/abs\(/g, "Math.abs(");
-    if (/^[0-9+\-*/().,\sMathmaxinflecb]+$/.test(sanitized)) {
-      const result = new Function("return (" + sanitized + ");")();
-      return typeof result === "number" && !isNaN(result) ? result : 10;
-    }
+    const result = safeEvalMath(normalized, 10);
+    return typeof result === "number" && Number.isFinite(result) ? result : 10;
   } catch (err) {
     console.warn(`[MythCraft Essence] Failed to evaluate defense formula: "${formula}"`, err);
   }
@@ -1799,21 +1792,10 @@ export function evaluateApcFormula(formula, actorOrRollData) {
     replaced = globalThis.Roll.replaceFormulaData(replaced, data);
   }
 
-  // Evaluate mathematical expression (support max, min, floor, ceil, abs, +, -, *, /)
+  // Evaluate mathematical expression (support max, min, floor, ceil, abs, round, +, -, *, /)
   try {
-    const mathExpr = replaced
-      .replace(/\bmax\s*\(/gi, "Math.max(")
-      .replace(/\bmin\s*\(/gi, "Math.min(")
-      .replace(/\bfloor\s*\(/gi, "Math.floor(")
-      .replace(/\bceil\s*\(/gi, "Math.ceil(")
-      .replace(/\bround\s*\(/gi, "Math.round(");
-
-    // Sanitize string to allow only numbers, Math methods, operators, commas, parentheses, and spaces
-    if (/^[0-9\s\+\-\*\/\,\(\)\.\Mathmaxinfloeclrud]+$/.test(mathExpr)) {
-      const fn = new Function(`"use strict"; return (${mathExpr});`);
-      const result = Number(fn());
-      if (!isNaN(result)) return Math.max(0, Math.round(result));
-    }
+    const result = safeEvalMath(replaced, NaN);
+    if (Number.isFinite(result)) return Math.max(0, Math.round(result));
   } catch (err) {
     // Fallback if evaluation fails
   }

@@ -15,6 +15,7 @@ import {
   getWeaponFilteredApcReduction,
   getSpellFilteredCostModifiers,
 } from "./active-effect-engine.mjs";
+import { safeEvalMath } from "../utils/security.mjs";
 
 /**
  * Evaluates an APC formula string (e.g. "8-STR, min 4", "5-DEX", "3")
@@ -42,15 +43,8 @@ export function evaluateApcFormula(formula, actor) {
     cleanFormula = cleanFormula.replace(reg, val);
   }
 
-  cleanFormula = cleanFormula.replace(/max\(/g, "Math.max(").replace(/min\(/g, "Math.min(");
-
-  try {
-    const evalFunc = new Function('return ' + cleanFormula);
-    const res = Number(evalFunc());
-    if (Number.isFinite(res) && res >= 0) return res;
-  } catch (err) {
-    return 3;
-  }
+  const res = safeEvalMath(cleanFormula, 3);
+  if (Number.isFinite(res) && res >= 0) return res;
   return 3;
 }
 

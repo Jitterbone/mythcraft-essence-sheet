@@ -59,7 +59,7 @@ export default class WhatsNewDialog extends HandlebarsApplicationMixin(Applicati
    */
   async _prepareContext(options) {
     const context = (await super._prepareContext(options)) || {};
-    const isGM = Boolean(game.user?.isGM || (game.user?.role >= (CONST?.USER_ROLES?.ASSISTANT ?? 3)));
+    const isGM = Boolean(game.user?.isGM);
     let talentAutomationEnabled = false;
     try {
       talentAutomationEnabled = Boolean(game.settings?.get(MODULE_ID, "talentAutomation"));

@@ -23,6 +23,7 @@ import {
   getTalentActiveEffectsData,
 } from "../data/talent-library.mjs";
 import { isWeaponEquipped } from "./equipment-automation.mjs";
+import { safeEvalMath } from "../utils/security.mjs";
 
 const MODULE_ID = "mythcraft-essence-sheet";
 
@@ -2263,21 +2264,8 @@ export function evaluateEffectFormulaValue(rawValue, actor) {
     .replace(/@cor\b/gi, String(getAttr("cor")))
     .replace(/@san\b/gi, String(getAttr("san")));
 
-  expr = expr
-    .replace(/floor\(/gi, "Math.floor(")
-    .replace(/ceil\(/gi, "Math.ceil(")
-    .replace(/max\(/gi, "Math.max(")
-    .replace(/min\(/gi, "Math.min(")
-    .replace(/abs\(/gi, "Math.abs(");
-
-  try {
-    if (/^[0-9+\-*/().,\sMathfloorceimaxnbs]+$/.test(expr)) {
-      const res = new Function(`return (${expr});`)();
-      return typeof res === "number" && Number.isFinite(res) ? res : 0;
-    }
-  } catch (_) {}
-
-  return 0;
+  const res = safeEvalMath(expr, 0);
+  return typeof res === "number" && Number.isFinite(res) ? res : 0;
 }
 
 /**

@@ -19,6 +19,7 @@ import {
 import {
   normalizeTalentName,
 } from "../features/talent-canonical-map.mjs";
+import { sanitizeHTML } from "../utils/security.mjs";
 import {
   getAvailableCompendiums,
   checkTalentAvailability,
@@ -392,6 +393,7 @@ export default class TalentGrantDialog extends HandlebarsApplicationMixin(Applic
       } catch (_) {}
     }
 
+    enrichedDesc = sanitizeHTML(enrichedDesc);
     this._descriptionCache.set(talentName, enrichedDesc);
     return enrichedDesc;
   }

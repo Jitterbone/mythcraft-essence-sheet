@@ -15,6 +15,7 @@
 const { HandlebarsApplicationMixin, ApplicationV2 } = foundry.applications.api;
 import { DEFAULT_CURRENCY_CONFIG, DEFAULT_CURRENCY_PRESETS, MODULE_ID } from "../settings.mjs";
 import { parseItemCost } from "./item-acquisition-dialog.mjs";
+import { escapeHTML } from "../utils/security.mjs";
 
 /**
  * Get active currency configuration from world settings (sorted lowest to highest)
@@ -466,7 +467,7 @@ export default class WalletDialog extends HandlebarsApplicationMixin(Application
         this.#searchDebounceTimer = setTimeout(async () => {
           const results = await searchCompendiumItems(query);
           if (!results.length) {
-            dropdown.innerHTML = `<div class="search-empty-hint"><i class="fas fa-search"></i> No items found matching "${query}"</div>`;
+            dropdown.innerHTML = `<div class="search-empty-hint"><i class="fas fa-search"></i> No items found matching "${escapeHTML(query)}"</div>`;
             dropdown.classList.add("visible");
             return;
           }
@@ -474,15 +475,15 @@ export default class WalletDialog extends HandlebarsApplicationMixin(Application
           let itemsHTML = "";
           for (const item of results) {
             const costTag = item.costData 
-              ? `<span class="item-cost-tag" style="color: ${item.costData.currency.color};"><i class="${item.costData.currency.icon}"></i> ${item.costData.rawDisplay}</span>` 
+              ? `<span class="item-cost-tag" style="color: ${escapeHTML(item.costData.currency.color)};"><i class="${escapeHTML(item.costData.currency.icon)}"></i> ${escapeHTML(item.costData.rawDisplay)}</span>` 
               : `<span class="item-cost-tag cost-free">No cost listed</span>`;
             
             itemsHTML += `
-              <div class="search-result-row" data-uuid="${item.uuid}" data-name="${item.name}" data-cost="${item.costData?.amount ?? ''}" data-curr="${item.costData?.currency?.key ?? ''}">
-                <img src="${item.img || 'icons/svg/item-bag.svg'}" class="search-item-img" />
+              <div class="search-result-row" data-uuid="${escapeHTML(item.uuid)}" data-name="${escapeHTML(item.name)}" data-cost="${escapeHTML(item.costData?.amount ?? '')}" data-curr="${escapeHTML(item.costData?.currency?.key ?? '')}">
+                <img src="${escapeHTML(item.img || 'icons/svg/item-bag.svg')}" class="search-item-img" />
                 <div class="search-item-info">
-                  <span class="search-item-name">${item.name}</span>
-                  <span class="search-item-type">${item.type}</span>
+                  <span class="search-item-name">${escapeHTML(item.name)}</span>
+                  <span class="search-item-type">${escapeHTML(item.type)}</span>
                 </div>
                 ${costTag}
               </div>

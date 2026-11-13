@@ -1625,6 +1625,7 @@ document.addEventListener("click", async (event) => {
   if (damageBtn) {
     event.preventDefault();
     event.stopPropagation();
+    event.stopImmediatePropagation();
 
     const msgEl = damageBtn.closest("[data-message-id]");
     const message = msgEl ? game.messages.get(msgEl.dataset.messageId) : null;
@@ -1834,7 +1835,7 @@ document.addEventListener("click", async (event) => {
     }
     return;
   }
-});
+}, true);
 
 
 document.addEventListener("change", (event) => {

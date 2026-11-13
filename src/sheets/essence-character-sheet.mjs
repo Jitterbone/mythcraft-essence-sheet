@@ -436,8 +436,8 @@ export async function rollItemDamage(actor, item, { isCrit = false, rollMode = n
   // Note: evaluateSpellScalingAndUpcharge already appends aeSpellDmg.formulaSuffix to spell library base formulas
   const spellAlreadyHasAeSuffix = isSpell && !customFormula && Boolean(getSpellLibraryEntry(item));
 
-  // 6. Evaluate rolls per damage entry
-  const RollClass = mythcraft?.rolls?.DamageRoll || Roll;
+  // 6. Evaluate rolls per damage entry (use standard Roll for healing so DamageRoll hooks never treat it as damage)
+  const RollClass = isHealRoll ? Roll : (mythcraft?.rolls?.DamageRoll || Roll);
   const rolls = [];
 
   for (let index = 0; index < damages.length; index++) {
@@ -611,8 +611,28 @@ export async function rollItemDamage(actor, item, { isCrit = false, rollMode = n
   const primaryDamageType = isHealRoll ? "heal" : (damages[0]?.type || "sharp");
   const rollKindLabel = isHealRoll ? "Healing" : game.i18n.localize("MYTHCRAFT.Roll.Damage");
 
+  let healContent = undefined;
+  if (isHealRoll) {
+    const renderedRolls = await Promise.all(rolls.map(r => r.render()));
+    const totalHeal = rolls.reduce((sum, r) => sum + (Number(r.total) || 0), 0);
+    healContent = `
+      <div class="mythcraft chat-card essence-healing-roll-card">
+        ${renderedRolls.join("")}
+        <div class="chat-damage-action-wrap revealed" style="margin-top:6px;">
+          <button type="button" class="apply-healing-btn"
+                  data-action="applyHealingToSelected"
+                  data-amount="${totalHeal}">
+            <i class="fas fa-heart-pulse"></i>
+            <span>APPLY HEALING (${totalHeal})</span>
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
   const messageData = {
     speaker: ChatMessage.getSpeaker({ actor }),
+    ...(healContent ? { content: healContent } : {}),
     rolls,
     flavor: `${flavorPrefix} - ${rollKindLabel}${flavorSuffix}`,
     sound: CONFIG.sounds.dice,
@@ -639,8 +659,8 @@ export async function rollItemDamage(actor, item, { isCrit = false, rollMode = n
     },
   };
 
-  const activeRollMode = applyMessageRollMode(messageData, rollMode);
-  return ChatMessage.create(messageData, { rollMode: activeRollMode });
+  applyMessageRollMode(messageData, rollMode);
+  return ChatMessage.create(messageData);
 }
 
 /**

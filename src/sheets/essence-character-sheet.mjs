@@ -616,7 +616,7 @@ export async function rollItemDamage(actor, item, { isCrit = false, rollMode = n
     const renderedRolls = await Promise.all(rolls.map(r => r.render()));
     const totalHeal = rolls.reduce((sum, r) => sum + (Number(r.total) || 0), 0);
     healContent = `
-      <div class="mythcraft chat-card essence-healing-roll-card">
+      <div class="mythcraft chat-card mythcraft-statblock essence-healing-roll-card">
         ${renderedRolls.join("")}
         <div class="chat-damage-action-wrap revealed" style="margin-top:6px;">
           <button type="button" class="apply-healing-btn"
@@ -1067,8 +1067,8 @@ export async function postSpellDescriptionCard(actor, item, { deductResources = 
       },
     },
   };
-  const activeRollMode = applyMessageRollMode(msgData, rollMode);
-  return await ChatMessage.create(msgData, { rollMode: activeRollMode });
+  applyMessageRollMode(msgData, rollMode);
+  return await ChatMessage.create(msgData);
 }
 
 export async function rollSpellItem(actor, item, { rollMode = null } = {}) {

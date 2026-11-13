@@ -2460,7 +2460,10 @@ export function getActorActiveEffectBonuses(actor) {
 
     for (const ch of changes) {
       const key = String(ch.key || "").trim();
-      const mode = Number(ch.mode ?? AE_MODES.ADD);
+      const rawType = typeof ch.type === "string" ? ch.type.toLowerCase() : null;
+      const mode = rawType
+        ? ({ custom: AE_MODES.CUSTOM, multiply: AE_MODES.MULTIPLY, add: AE_MODES.ADD, downgrade: AE_MODES.DOWNGRADE, upgrade: AE_MODES.UPGRADE, override: AE_MODES.OVERRIDE }[rawType] ?? AE_MODES.ADD)
+        : Number(ch.mode ?? AE_MODES.ADD);
       const rawVal = ch.value;
       const numVal = evaluateEffectFormulaValue(rawVal, actor);
       const isFormulaString = typeof rawVal === "string" && /@/.test(rawVal);

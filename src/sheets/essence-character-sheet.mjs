@@ -18,7 +18,7 @@ import LevelUpDialog from "../apps/level-up-dialog.mjs";
 import CharacterCreationWizard from "../apps/character-creation-wizard.mjs";
 import TalentTreeViewer from "../apps/talent-tree-viewer.mjs";
 import TalentGrantDialog, { isTalentGrantFullySatisfied } from "../apps/talent-grant-dialog.mjs";
-import { getTalentGrantsAndPicks } from "../data/talent-library.mjs";
+import { getTalentGrantsAndPicks, getTalentLibraryEntry } from "../data/talent-library.mjs";
 import TalentSkillAllocationDialog from "../apps/talent-skill-dialog.mjs";
 import { getTalentSkillPointGrant, SKILL_REGISTRY } from "../data/talent-skill-grants.mjs";
 import SecondSkinChoiceDialog, { isSecondSkinTalent } from "../apps/second-skin-dialog.mjs";
@@ -147,9 +147,53 @@ export function getEnrichedItemTags(item) {
   if (!item) return [];
   const isTalent = item.type === "talent";
   const isSpell = item.type === "spell";
+
+  // Talents: only show the class and subclass/track from the Talent Library (no parsed description tags)
+  if (isTalent) {
+    const talentLibEntry = getTalentLibraryEntry(item);
+    const talentTagNames = [];
+    if (talentLibEntry) {
+      if (talentLibEntry.class) talentTagNames.push(talentLibEntry.class);
+      const subOrStack = talentLibEntry.subclass || talentLibEntry.stack || talentLibEntry.track;
+      if (subOrStack && String(subOrStack).toLowerCase() !== String(talentLibEntry.class || "").toLowerCase()) {
+        talentTagNames.push(subOrStack);
+      }
+      if (!talentLibEntry.class && !subOrStack && talentLibEntry.category) {
+        talentTagNames.push(talentLibEntry.category);
+      }
+    } else {
+      const sys = item.system || {};
+      if (sys.class && typeof sys.class === "string") talentTagNames.push(sys.class.trim());
+      const subOrStack = sys.subclass || sys.stack || sys.track;
+      if (subOrStack && typeof subOrStack === "string") talentTagNames.push(subOrStack.trim());
+    }
+
+    const seenTalent = new Set();
+    const talentResult = [];
+    for (const tagName of talentTagNames) {
+      if (!tagName) continue;
+      const str = String(tagName).trim();
+      const def = findTagDefinition(str);
+      if (!def) continue;
+      const normKey = def.name.toLowerCase();
+      if (seenTalent.has(normKey)) continue;
+      seenTalent.add(normKey);
+
+      const tooltipHTML = `<strong>${def.name}</strong> <span style="opacity:0.75;">(${def.categoryLabel})</span><br/><span style="font-size:11px; line-height:1.35; display:inline-block; margin-top:3px;">${def.description}</span>`;
+      talentResult.push({
+        name: def.name,
+        description: def.description,
+        tooltipHTML,
+        category: def.category,
+        categoryLabel: def.categoryLabel,
+        categoryMeta: def.categoryMeta || { color: "#2dd4bf", bg: "rgba(45, 212, 191, 0.18)", border: "rgba(45, 212, 191, 0.5)", icon: "fas fa-tag" },
+      });
+    }
+    return talentResult;
+  }
+
   const spellLibEntry = isSpell ? getSpellLibraryEntry(item) : null;
-  const structured = isTalent ? extractTalentStructuredTags(item) : { directTags: [] };
-  let tagNames = structured.directTags.length > 0 ? [...structured.directTags] : [];
+  let tagNames = [];
   if (spellLibEntry?.tags?.length) {
     tagNames.push(...spellLibEntry.tags);
   }
@@ -304,16 +348,20 @@ export async function rollItemDamage(actor, item, { isCrit = false, rollMode = n
       }
     }
   } else if (Array.isArray(sys.damage) && sys.damage.length > 0) {
-    damages = sys.damage.filter(d => d && (d.formula || typeof d === "string")).map(d => ({
-      formula: typeof d === "string" ? d : d.formula,
-      type: isSoul ? "soul" : ((typeof d === "object" ? (d.type || d.types?.[0]) : null) || defaultType),
-    }));
+    damages = sys.damage.filter(d => d && (d.formula || typeof d === "string")).map(d => {
+      const entryType = isSoul ? "soul" : ((typeof d === "object" ? (d.type || d.types?.[0]) : null) || defaultType);
+      return {
+        formula: typeof d === "string" ? d : d.formula,
+        type: entryType,
+        isHeal: Boolean(isHeal || (typeof d === "object" && (d.isHeal || d.type === "heal" || (Array.isArray(d.types) && d.types.includes("heal")))) || String(entryType).toLowerCase() === "heal"),
+      };
+    });
   } else if (sys.damage?.formula) {
-    damages = [{ formula: sys.damage.formula, type: defaultType }];
+    damages = [{ formula: sys.damage.formula, type: defaultType, isHeal: Boolean(isHeal || String(defaultType).toLowerCase() === "heal") }];
   } else if (sys.damageFormula) {
-    damages = [{ formula: sys.damageFormula, type: defaultType }];
+    damages = [{ formula: sys.damageFormula, type: defaultType, isHeal: Boolean(isHeal || String(defaultType).toLowerCase() === "heal") }];
   } else if (typeof sys.damage === "string" && sys.damage.trim()) {
-    damages = [{ formula: sys.damage.trim(), type: defaultType }];
+    damages = [{ formula: sys.damage.trim(), type: defaultType, isHeal: Boolean(isHeal || String(defaultType).toLowerCase() === "heal") }];
   }
 
   if (customFormula) {
@@ -337,6 +385,8 @@ export async function rollItemDamage(actor, item, { isCrit = false, rollMode = n
     ui.notifications.warn(`No damage formula found on ${item.name}.`);
     return;
   }
+
+  const isHealRoll = Boolean(isHeal || damages.some(d => d.isHeal || String(d.type || "").toLowerCase() === "heal"));
 
   // 2. Attribute modifier (weapons)
   const autoAttrMod = getSetting("weaponDamageAttrModifier", true);
@@ -519,8 +569,9 @@ export async function rollItemDamage(actor, item, { isCrit = false, rollMode = n
     const totalDmgText = totalDmgMod >= 0 ? `+${totalDmgMod}` : `${totalDmgMod}`;
 
     const r = new RollClass(finalFormula, rollData, {
-      type: dmgType,
-      damageType: dmgType,
+      type: isHealRoll ? "heal" : dmgType,
+      damageType: isHealRoll ? "heal" : dmgType,
+      isHeal: isHealRoll,
       hasAffinity: hasItemAffinity,
       attrMod: currentAttrMod,
       itemDmgMod: currentItemDmgMod,
@@ -530,9 +581,13 @@ export async function rollItemDamage(actor, item, { isCrit = false, rollMode = n
       mythcraftBonusValue: totalDmgMod,
       mythcraftBonusText: totalDmgText,
     });
+    if (isHealRoll) {
+      r.isHeal = true;
+    }
     if (r.options) {
-      r.options.type = dmgType;
-      r.options.damageType = dmgType;
+      r.options.type = isHealRoll ? "heal" : dmgType;
+      r.options.damageType = isHealRoll ? "heal" : dmgType;
+      r.options.isHeal = isHealRoll;
       r.options.modifiers = damageModifiers;
       r.options.mythcraftBonusValue = totalDmgMod;
       r.options.mythcraftBonusText = totalDmgText;
@@ -556,12 +611,13 @@ export async function rollItemDamage(actor, item, { isCrit = false, rollMode = n
   if (isCrit && luckScore) notes.push(`+${luckScore} LUCK`);
   const flavorSuffix = notes.length ? ` (Includes ${notes.join(", ")})` : "";
 
-  const primaryDamageType = damages[0]?.type || "sharp";
+  const primaryDamageType = isHealRoll ? "heal" : (damages[0]?.type || "sharp");
+  const rollKindLabel = isHealRoll ? "Healing" : game.i18n.localize("MYTHCRAFT.Roll.Damage");
 
   const messageData = {
     speaker: ChatMessage.getSpeaker({ actor }),
     rolls,
-    flavor: `${flavorPrefix} - ${game.i18n.localize("MYTHCRAFT.Roll.Damage")}${flavorSuffix}`,
+    flavor: `${flavorPrefix} - ${rollKindLabel}${flavorSuffix}`,
     sound: CONFIG.sounds.dice,
     flags: {
       "mythcraft-essence-sheet": {
@@ -569,11 +625,12 @@ export async function rollItemDamage(actor, item, { isCrit = false, rollMode = n
         itemUuid: item.uuid,
         itemName: item.name,
         damageType: primaryDamageType,
-        damages: damages.map((d, i) => ({ type: d.type || "sharp", formula: d.formula, total: rolls[i]?.total })),
-        type: "damage",
+        damages: damages.map((d, i) => ({ type: d.type || primaryDamageType, isHeal: Boolean(d.isHeal || isHealRoll), formula: d.formula, total: rolls[i]?.total })),
+        type: isHealRoll ? "heal" : "damage",
+        isHeal: isHealRoll,
         isCrit,
         isDamage: true,
-        isDamageRoll: true,
+        isDamageRoll: !isHealRoll,
         apDeducted: true,
         claimedSouls,
         consumedSouls: claimedSouls,
@@ -677,6 +734,7 @@ export function buildSpellLibraryChatControlsHTML(actor, item, libEntry, scaling
         <button type="button" class="essence-chat-damage-btn ${isCrit ? "crit-damage-btn" : ""}"
                 data-action="rollEssenceDamage"
                 data-is-crit="${isCrit ? "true" : "false"}"
+                data-is-heal="${isHeal ? "true" : "false"}"
                 data-item-id="${escapeHTML(item.id)}"
                 data-actor-id="${escapeHTML(actor.id)}">
           <i class="fas fa-${isHeal ? "heart-pulse" : (isCrit ? "burst" : "dice-d20")}"></i>

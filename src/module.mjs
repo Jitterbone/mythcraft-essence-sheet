@@ -324,11 +324,19 @@ Hooks.once("init", () => {
 
     // Check if this message is a Damage Roll or Healing Roll
 
-    const isDamageMessage = message.flags?.["mythcraft-essence-sheet"]?.isDamage ||
+    const isHealMessage = Boolean(
+      message.flags?.["mythcraft-essence-sheet"]?.isHeal ||
+      message.flags?.["mythcraft-essence-sheet"]?.type === "heal" ||
+      message.flags?.["mythcraft-essence-sheet"]?.damageType === "heal" ||
+      message.rolls?.some(r => r.isHeal || r.options?.isHeal || r.options?.type === "heal" || r.options?.type === "healing")
+    );
+
+    const isDamageMessage = isHealMessage ||
+                            message.flags?.["mythcraft-essence-sheet"]?.isDamage ||
                             message.flags?.mythcraft?.isDamage ||
                             message.rolls?.some(r => r.constructor?.name === "DamageRoll" || r.class === "DamageRoll" || r.options?.isDamage || r.options?.type === "damage" || r.options?.type === "healing") ||
                             root.querySelector(".apply-damage-btn, .apply-healing-btn") ||
-                            (/^\s*damage\s*roll/i.test(message.flavor || "") || /^\s*critical\s*damage/i.test(message.flavor || ""));
+                            (/^\s*damage\s*roll/i.test(message.flavor || "") || /^\s*critical\s*damage/i.test(message.flavor || "") || /\bhealing\b/i.test(message.flavor || ""));
 
     if (isDamageMessage) {
       // Prevent duplicate or redundant "Roll Damage" buttons inside a Damage Roll card
@@ -488,11 +496,20 @@ Hooks.once("init", () => {
 
     const applyDamageButtons = root.querySelectorAll(".apply-damage, .apply-damage-btn, .apply-healing, .apply-healing-btn");
 
-    // Enhance & format Apply Damage Buttons (Soul Damage Purple & Clean Labels)
+    // Enhance & format Apply Damage / Apply Healing Buttons
     applyDamageButtons.forEach((btn, idx) => {
-      if (btn.classList.contains("apply-healing") || btn.classList.contains("apply-healing-btn")) return;
       const rollIdx = btn.dataset.index !== undefined ? Number(btn.dataset.index) : idx;
       const roll = message?.rolls?.[rollIdx] || message?.rolls?.[0];
+      const total = btn.dataset.value !== undefined ? Number(btn.dataset.value) : (roll?.total ?? 0);
+
+      if (isHealMessage || btn.classList.contains("apply-healing") || btn.classList.contains("apply-healing-btn")) {
+        btn.classList.remove("apply-damage", "apply-damage-btn", "soul-damage-btn");
+        btn.classList.add("apply-healing-btn");
+        btn.dataset.action = "applyHealingToSelected";
+        btn.dataset.amount = String(total);
+        btn.innerHTML = `<i class="fas fa-heart-pulse"></i> <span>APPLY HEALING (${total})</span>`;
+        return;
+      }
 
       const itemIsSoul = Boolean(
         item?.flags?.["mythcraft-essence-sheet"]?.isSoulDamage ||
@@ -518,8 +535,6 @@ Hooks.once("init", () => {
 
       if (btn.textContent && /soul/i.test(btn.textContent)) dmgType = "soul";
 
-      const total = btn.dataset.value !== undefined ? Number(btn.dataset.value) : (roll?.total ?? 0);
-
       if (dmgType === "soul" || dmgType === "soul damage" || dmgType === "soul-damage" || itemIsSoul) {
         btn.dataset.damageType = "soul";
         btn.classList.add("soul-damage-btn");
@@ -532,6 +547,23 @@ Hooks.once("init", () => {
         }
       }
     });
+
+    if (isHealMessage && !root.querySelector(".apply-healing, .apply-healing-btn")) {
+      const total = message.rolls?.reduce((sum, r) => sum + (Number(r.total) || 0), 0) ?? 0;
+      const healWrap = document.createElement("div");
+      healWrap.className = "chat-damage-action-wrap revealed";
+      healWrap.style.marginTop = "6px";
+      healWrap.innerHTML = `
+        <button type="button" class="apply-healing-btn"
+                data-action="applyHealingToSelected"
+                data-amount="${total}">
+          <i class="fas fa-heart-pulse"></i>
+          <span>APPLY HEALING (${total})</span>
+        </button>
+      `;
+      const targetContainer = root.querySelector(".dice-roll, .message-content") || root;
+      targetContainer.appendChild(healWrap);
+    }
 
     if (isRecent) {
       // Build suspense: Hide the Apply Damage button initially, wait until the roll animation finishes and modifiers land, then pop it in!
@@ -824,11 +856,18 @@ Hooks.once("init", () => {
       Boolean(item.system?.damageFormula);
 
     if (hasDamage) {
+      const isHealItem = Boolean(
+        (Array.isArray(item.system?.damage) && item.system.damage.some(d => d?.isHeal || d?.type === "heal" || d?.types?.includes("heal"))) ||
+        item.system?.damage?.type === "heal" ||
+        item.system?.damageType === "heal"
+      );
       let btnWrap = root.querySelector(".chat-damage-action-wrap");
       const existingBtn = root.querySelector(".roll-damage, [data-action='rollEssenceDamage']");
       const wData = item.type === "weapon" ? getWeaponDamageData(actor, item) : null;
       const dmgHint = wData ? ` (${wData.effectiveFormula} ${wData.damageType || "blunt"})` : "";
-      const btnLabel = isCrit ? `Roll Critical Damage${dmgHint}` : `Roll Damage${dmgHint}`;
+      const btnLabel = isHealItem
+        ? `Roll Healing${dmgHint}`
+        : (isCrit ? `Roll Critical Damage${dmgHint}` : `Roll Damage${dmgHint}`);
 
       if (!btnWrap) {
         btnWrap = document.createElement("div");
@@ -837,10 +876,11 @@ Hooks.once("init", () => {
           <button type="button" class="essence-chat-damage-btn ${isCrit ? 'crit-damage-btn' : ''}" 
                   data-action="rollEssenceDamage" 
                   data-is-crit="${isCrit ? 'true' : 'false'}"
-                  data-item-id="${item.id}"
-                  data-actor-id="${actor.id}">
-            <i class="fas fa-${isCrit ? 'burst' : 'sword'}"></i>
-            <span>${btnLabel}</span>
+                  data-is-heal="${isHealItem ? 'true' : 'false'}"
+                  data-item-id="${escapeHTML(item.id)}"
+                  data-actor-id="${escapeHTML(actor.id)}">
+            <i class="fas fa-${isHealItem ? 'heart-pulse' : (isCrit ? 'burst' : 'sword')}"></i>
+            <span>${escapeHTML(btnLabel)}</span>
           </button>
         `;
 
@@ -856,14 +896,15 @@ Hooks.once("init", () => {
         if (btn) {
           btn.dataset.action = "rollEssenceDamage";
           btn.dataset.isCrit = isCrit ? "true" : "false";
+          btn.dataset.isHeal = isHealItem ? "true" : "false";
           btn.dataset.itemId = item.id;
           btn.dataset.actorId = actor.id;
           if (isCrit) {
             btn.classList.add("crit-damage-btn");
-            btn.innerHTML = `<i class="fas fa-burst"></i> <span>${btnLabel}</span>`;
+            btn.innerHTML = `<i class="fas fa-${isHealItem ? 'heart-pulse' : 'burst'}"></i> <span>${escapeHTML(btnLabel)}</span>`;
           } else {
             btn.classList.remove("crit-damage-btn");
-            btn.innerHTML = `<i class="fas fa-sword"></i> <span>${btnLabel}</span>`;
+            btn.innerHTML = `<i class="fas fa-${isHealItem ? 'heart-pulse' : 'sword'}"></i> <span>${escapeHTML(btnLabel)}</span>`;
           }
         }
       }
@@ -884,6 +925,7 @@ Hooks.once("init", () => {
         <button type="button" class="essence-chat-damage-btn ${isCrit ? "crit-damage-btn" : ""}"
                 data-action="rollEssenceDamage"
                 data-is-crit="${isCrit ? "true" : "false"}"
+                data-is-heal="${isHeal ? "true" : "false"}"
                 data-item-id="${escapeHTML(item.id)}"
                 data-actor-id="${escapeHTML(actor.id)}">
           <i class="fas fa-${isHeal ? "heart-pulse" : (isCrit ? "burst" : "dice-d20")}"></i>
@@ -1603,13 +1645,14 @@ document.addEventListener("click", async (event) => {
         return;
       }
       const isCrit = damageBtn.dataset.isCrit === "true" || event.shiftKey;
+      const isHeal = damageBtn.dataset.isHeal === "true" || /\bhealing\b/i.test(damageBtn.textContent || "");
       let rollMode = message?.blind ? "blindroll" : (message?.whisper?.length ? "gmroll" : null);
       if (!rollMode) {
         rollMode = game.settings.settings.has("core.messageMode") 
           ? game.settings.get("core", "messageMode") 
           : game.settings.get("core", "rollMode");
       }
-      await rollItemDamage(actor, item, { isCrit, rollMode });
+      await rollItemDamage(actor, item, { isCrit, rollMode, isHeal });
     }
     return;
   }

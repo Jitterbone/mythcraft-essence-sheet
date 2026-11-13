@@ -581,9 +581,6 @@ export async function rollItemDamage(actor, item, { isCrit = false, rollMode = n
       mythcraftBonusValue: totalDmgMod,
       mythcraftBonusText: totalDmgText,
     });
-    if (isHealRoll) {
-      r.isHeal = true;
-    }
     if (r.options) {
       r.options.type = isHealRoll ? "heal" : dmgType;
       r.options.damageType = isHealRoll ? "heal" : dmgType;

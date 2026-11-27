@@ -50,6 +50,9 @@ import {
   triggerStageCalloutBanner,
   playAwakeningFinaleSequence,
 } from "../features/ccx-experience-engine.mjs";
+import TalentGrantDialog, { isTalentGrantFullySatisfied } from "./talent-grant-dialog.mjs";
+import TalentSkillAllocationDialog from "./talent-skill-dialog.mjs";
+import { getTalentSkillPointGrant } from "../data/talent-skill-grants.mjs";
 
 const { HandlebarsApplicationMixin, ApplicationV2 } = foundry.applications.api;
 
@@ -177,13 +180,15 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
   async loadCompendiumData() {
     const packs = getAvailableCompendiums();
 
-    // Load Lineage, BOPs, Specialization Talents, and Magic packs in parallel;
-    // load packs.magic once and partition into talents & spells; lazy-load equipment in applyToActor().
-    const [allLineageDocs, bopsDocs, specTalents, magicDocs] = await Promise.all([
+    // Load Lineage, BOPs, Specialization Talents, Magic, and Spells packs in parallel;
+    // load packs.magic once and partition into talents & spells; merge with dedicated spell packs;
+    // lazy-load equipment in applyToActor().
+    const [allLineageDocs, bopsDocs, specTalents, magicDocs, spellPackDocs] = await Promise.all([
       loadPacksDocuments(packs.lineages),
       loadPacksDocuments(packs.bops),
       loadPacksDocuments(packs.specTalents),
       loadPacksDocuments(packs.magic),
+      loadPacksDocuments(packs.spells || []),
     ]);
 
     this.data.allLineageDocs = allLineageDocs;
@@ -268,12 +273,15 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       return d.type === "profession" || d.system?.category === "profession" || name.endsWith(" profession") || isDocOfCategory(d, "profession");
     }).sort((a, b) => a.name.localeCompare(b.name));
 
-    // Partition magicDocs into talents and spells
+    // Partition magicDocs into talents and spells, and merge dedicated spell packs
     const magicTalents = [];
     const rawSpells = [];
     for (const doc of magicDocs) {
       if (doc.type === "talent") magicTalents.push(doc);
-      else if (doc.type === "spell") rawSpells.push(doc);
+      else if (doc.type === "spell" || doc.type === "cantrip") rawSpells.push(doc);
+    }
+    for (const doc of spellPackDocs) {
+      if (doc.type === "spell" || doc.type === "cantrip") rawSpells.push(doc);
     }
 
     // Starting Talents: Specialization and Magic Entry talents (Level 1 characters cannot take Class talents)
@@ -288,15 +296,17 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       }
     }
 
-    // Magic Spells & Cantrips
-    const seenSpells = new Set();
+    // Magic Spells & Cantrips (deduplicated by uuid/id and normalized name)
+    const seenSpellIds = new Set();
+    const seenSpellNames = new Set();
     this.data.availableSpells = [];
     for (const s of rawSpells) {
+      const idKey = s.uuid || s.id || s._id || "";
       const norm = (s.name || "").toLowerCase().trim();
-      if (!seenSpells.has(norm)) {
-        seenSpells.add(norm);
-        this.data.availableSpells.push(s);
-      }
+      if ((idKey && seenSpellIds.has(idKey)) || (norm && seenSpellNames.has(norm))) continue;
+      if (idKey) seenSpellIds.add(idKey);
+      if (norm) seenSpellNames.add(norm);
+      this.data.availableSpells.push(s);
     }
   }
 
@@ -1884,9 +1894,32 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       const subtitle = `Level 1 ${linName}${profName ? ` • ${profName}` : ""}`;
 
       await playAwakeningFinaleSequence(this.element, this.actor, "HERO AWAKENED", subtitle);
-      await this.applyToActor();
-      this.close();
+      const createdItems = (await this.applyToActor()) || [];
+      await this.close();
       ui.notifications.info(`Character Creation Complete for ${this.actor.name}!`);
+
+      // Process talent grants, track picks, and talent skill-point allocations cleanly after close
+      const actor = this.actor;
+      for (const createdItem of createdItems) {
+        if (!createdItem || (createdItem.type !== "talent" && createdItem.type !== "feature")) continue;
+        const liveItem = actor.items?.get(createdItem.id) || createdItem;
+        try {
+          if (!isTalentGrantFullySatisfied(actor, liveItem)) {
+            await TalentGrantDialog.processTalentGrantsAndPicks(actor, liveItem);
+          }
+        } catch (err) {
+          console.error("mythcraft-essence-sheet | Error processing talent grants after wizard:", err);
+        }
+        try {
+          const grant = getTalentSkillPointGrant(liveItem);
+          const existingAlloc = liveItem.flags?.["mythcraft-essence-sheet"]?.skillAllocation;
+          if (grant && (!existingAlloc || Object.keys(existingAlloc).length === 0)) {
+            await TalentSkillAllocationDialog.promptAllocation(actor, liveItem, grant);
+          }
+        } catch (err) {
+          console.error("mythcraft-essence-sheet | Error prompting talent skill allocation after wizard:", err);
+        }
+      }
     } finally {
       this._isFinalizing = false;
     }
@@ -2365,10 +2398,14 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       uniqueItemsToCreate.push(itemData);
     }
 
+    let createdItems = [];
     if (uniqueItemsToCreate.length > 0) {
-      await this.actor.createEmbeddedDocuments("Item", uniqueItemsToCreate);
+      createdItems = await this.actor.createEmbeddedDocuments("Item", uniqueItemsToCreate, {
+        skipGrantPrompt: true,
+      });
       await syncActorTalentActiveEffects(this.actor, { notify: false });
     }
+    return createdItems;
   }
 
   /**

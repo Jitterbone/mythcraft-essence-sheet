@@ -7,6 +7,7 @@
 
 import { mcConditions as MythcraftConditions } from "../data/condition-data.mjs";
 import { getSetting } from "../settings.mjs";
+import { applyActorDamage } from "./damage-automation.mjs";
 
 /**
  * Checks if an ActiveEffect is a MythCraft status condition
@@ -45,21 +46,35 @@ export async function suppressConditions(actor, conditionIds, disabled) {
  * @param {Actor} actor
  * @param {string} formula
  * @param {string} type
+ * @param {string} [label="Condition"]
  */
-export async function applyConditionDamage(actor, formula = "1d4", type = "damage") {
+export async function applyConditionDamage(actor, formula = "1d4", type = "physical", label = "Condition") {
   try {
     const RollClass = globalThis.mythcraft?.rolls?.DamageRoll || Roll;
     const roll = new RollClass(formula);
     await roll.evaluate();
 
-    const currentHp = Number(actor.system?.hp?.value ?? 0);
-    const newHp = Math.max(0, currentHp - roll.total);
-    await actor.update({ "system.hp.value": newHp });
+    // Normalize composite strings like "Bleeding (physical)" for backwards compatibility
+    let resolvedType = String(type || "physical").trim();
+    let resolvedLabel = label;
+    const compositeMatch = resolvedType.match(/^(.+?)\s*\(([^)]+)\)$/);
+    if (compositeMatch) {
+      if (!resolvedLabel || resolvedLabel === "Condition") {
+        resolvedLabel = compositeMatch[1].trim();
+      }
+      resolvedType = compositeMatch[2].trim();
+    }
+    const normalizedType = resolvedType.toLowerCase();
+    const displayType = resolvedLabel && resolvedLabel !== "Condition"
+      ? `${resolvedLabel} (${normalizedType})`
+      : normalizedType;
 
-    ChatMessage.create({
+    await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ actor }),
-      content: `<div class="mythcraft-chat-card condition-dot-card"><strong>${actor.name}</strong> suffers <strong>${roll.total}</strong> ${type} damage from active conditions.</div>`
+      content: `<div class="mythcraft-chat-card condition-dot-card"><strong>${actor.name}</strong> suffers <strong>${roll.total}</strong> ${displayType} damage from active conditions.</div>`
     });
+
+    await applyActorDamage(actor, roll.total, { type: normalizedType });
   } catch (err) {
     console.warn(`[MythCraft Essence] Error applying condition damage to ${actor?.name}:`, err);
   }
@@ -198,13 +213,13 @@ export function initConditionAutomation() {
     if (prevActor.statuses?.has("bleeding")) {
       const effect = prevActor.effects?.find(e => e.statuses?.has("bleeding"));
       const damage = effect?.flags?.["mythcraft-essence-sheet"]?.bleedingValue || effect?.flags?.["mythcraft-hud"]?.bleedingValue || "1d4";
-      await applyConditionDamage(prevActor, damage, "Bleeding (physical)");
+      await applyConditionDamage(prevActor, damage, "physical", "Bleeding");
     }
 
     if (prevActor.statuses?.has("burning")) {
       const effect = prevActor.effects?.find(e => e.statuses?.has("burning"));
       const damage = effect?.flags?.["mythcraft-essence-sheet"]?.burningValue || effect?.flags?.["mythcraft-hud"]?.burningValue || "1d4";
-      await applyConditionDamage(prevActor, damage, "Burning (fire)");
+      await applyConditionDamage(prevActor, damage, "fire", "Burning");
     }
   });
 

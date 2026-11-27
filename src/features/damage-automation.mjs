@@ -198,6 +198,7 @@ export function checkDRBypass(bypasses, options = {}) {
 export function calculateMythCraftDamage(actor, rawDamage, options = {}) {
   let damage = Math.max(0, Number(rawDamage) || 0);
   const sysDamage = actor.system?.damage || {};
+  const sysResistances = actor.system?.resistances || {};
   const damageType = String(options.type || "").toLowerCase().trim();
   const categoryType = DAMAGE_TYPE_TO_CATEGORY[damageType] || "";
   const breakdown = [];
@@ -205,8 +206,8 @@ export function calculateMythCraftDamage(actor, rawDamage, options = {}) {
   const typeLabel = damageType ? (damageType.charAt(0).toUpperCase() + damageType.slice(1)) : "Untyped";
   breakdown.push(`Initial: ${damage} ${typeLabel}`);
 
-  // 1. Damage Threshold (DT)
-  const dt = Number(sysDamage.threshold) || 0;
+  // 1. Damage Threshold (DT) — supports character/NPC (system.damage.threshold) and Siege Weapon (system.threshold.value)
+  const dt = Number(sysDamage.threshold) || Number(actor.system?.threshold?.value) || 0;
   if (dt > 0) {
     if (damage < dt) {
       breakdown.push(`Below DT (${dt}) → 0`);
@@ -216,18 +217,24 @@ export function calculateMythCraftDamage(actor, rawDamage, options = {}) {
     }
   }
 
-  // 2. Immunity (Matches specific damage type, encompassing category, or all damage)
+  // 2. Immunity (Matches specific damage type, encompassing category, or all damage; supports Siege Weapon system.resistances.immune)
   const immuneSet = normalizeTypeSet(sysDamage.immune);
+  if (sysResistances.immune) {
+    for (const entry of normalizeTypeSet(sysResistances.immune)) {
+      immuneSet.add(entry);
+    }
+  }
   if (damageType && isTypeInSet(immuneSet, damageType)) {
     const immuneSource = immuneSet.has(damageType) ? typeLabel : (categoryType && immuneSet.has(categoryType) ? `${categoryType.toUpperCase()} Immunity` : "All Damage Immunity");
     breakdown.push(`Immune (${immuneSource}) → 0`);
     return { finalDamage: 0, breakdown };
   }
 
-  // 3. Vulnerability (+X extra damage, disables DR)
+  // 3. Vulnerability (+X extra damage, disables DR; supports Siege Weapon system.resistances.vulnerable)
   let isVulnerable = false;
   if (damageType) {
-    const vulnVal = parseDamageTypeModifier(sysDamage.vulnerable, damageType);
+    const vulnVal = parseDamageTypeModifier(sysDamage.vulnerable, damageType)
+      ?? parseDamageTypeModifier(sysResistances.vulnerable, damageType);
     if (vulnVal !== null && vulnVal > 0) {
       isVulnerable = true;
       damage += vulnVal;
@@ -243,11 +250,12 @@ export function calculateMythCraftDamage(actor, rawDamage, options = {}) {
     damage = half;
   }
 
-  // 5. Resist (Subtracts resistance value from base actor + donned armor)
+  // 5. Resist (Subtracts resistance value from base actor + donned armor; supports Siege Weapon system.resistances.resist)
   if (!options.ignoreResist && damageType) {
     const effectiveResistData = calculateEffectiveResistances(actor);
     const resistSource = effectiveResistData.combinedString || sysDamage.resist || "";
-    const resistVal = parseDamageTypeModifier(resistSource, damageType);
+    const resistVal = parseDamageTypeModifier(resistSource, damageType)
+      ?? parseDamageTypeModifier(sysResistances.resist, damageType);
     if (resistVal !== null && resistVal > 0) {
       damage = Math.max(0, damage - resistVal);
       breakdown.push(`Resist (-${resistVal}) → ${damage}`);
@@ -256,15 +264,18 @@ export function calculateMythCraftDamage(actor, rawDamage, options = {}) {
     breakdown.push(`Ignores Resist`);
   }
 
-  // 6. Damage Reduction (DR)
-  const drVal = Number(sysDamage.reduction?.value) || 0;
+  // 6. Damage Reduction (DR) — supports character/NPC (system.damage.reduction) and Siege Weapon (system.reduction.value)
+  const reductionObj = (Number(sysDamage.reduction?.value) || 0) > 0
+    ? sysDamage.reduction
+    : (actor.system?.reduction || sysDamage.reduction || {});
+  const drVal = Number(reductionObj?.value) || 0;
   if (drVal > 0) {
     if (isVulnerable) {
       breakdown.push(`DR ignored (Vulnerable)`);
     } else if (options.ignoreResist || options.ignoreDR) {
       breakdown.push(`Ignores DR`);
     } else {
-      const isBypassed = checkDRBypass(sysDamage.reduction?.bypasses, options);
+      const isBypassed = checkDRBypass(reductionObj?.bypasses ?? sysDamage.reduction?.bypasses, options);
       if (isBypassed) {
         breakdown.push(`DR bypassed`);
       } else {

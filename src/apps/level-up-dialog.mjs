@@ -46,6 +46,9 @@ import {
   buildCharacterNebulaTracks,
   playGalaxyZoomAnimation,
 } from "../features/ccx-experience-engine.mjs";
+import TalentGrantDialog, { isTalentGrantFullySatisfied } from "./talent-grant-dialog.mjs";
+import TalentSkillAllocationDialog from "./talent-skill-dialog.mjs";
+import { getTalentSkillPointGrant } from "../data/talent-skill-grants.mjs";
 
 const { HandlebarsApplicationMixin, ApplicationV2 } = foundry.applications.api;
 
@@ -1224,6 +1227,7 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
 
     // ── 4. Create selected talent, granted talents, extra magic talents, and lineage milestone feature
     let createdTalentItems = [];
+    const createdMilestoneItems = [];
     let createdAnyItems = false;
 
     if (this._selectedTalent) {
@@ -1244,8 +1248,31 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
           it.img = resolveItemIcon(it, it.img, it.type || "talent");
         }
       }
-      createdTalentItems = await this.actor.createEmbeddedDocuments("Item", itemsToCreate);
+      createdTalentItems = await this.actor.createEmbeddedDocuments("Item", itemsToCreate, {
+        skipGrantPrompt: true,
+      });
       createdAnyItems = true;
+
+      // Stamp bidirectional parent-child linking flags on granted/extra child talents
+      if (createdTalentItems.length > 1) {
+        const parentDoc = createdTalentItems[0];
+        const childDocs = createdTalentItems.slice(1);
+        const existingGranted = Array.from(parentDoc.flags?.["mythcraft-essence-sheet"]?.grantedTalentNames || []);
+        const childNames = childDocs.map(d => d.name).filter(Boolean);
+        const linkUpdates = [
+          {
+            _id: parentDoc.id,
+            "flags.mythcraft-essence-sheet.grantedTalentNames": [...new Set([...existingGranted, ...childNames])],
+          },
+          ...childDocs.map(child => ({
+            _id: child.id,
+            "flags.mythcraft-essence-sheet.parentTalentId": parentDoc.id,
+            "flags.mythcraft-essence-sheet.parentTalentName": parentDoc.name,
+            "flags.mythcraft-essence-sheet.isGrantedTalent": true,
+          })),
+        ];
+        await this.actor.updateEmbeddedDocuments("Item", linkUpdates);
+      }
     }
 
     // Apply selected lineage milestone feature (Levels 5, 10, 15, 20, 25, 29)
@@ -1257,7 +1284,10 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
           if (isDefaultIcon(itemObj.img)) {
             itemObj.img = resolveItemIcon(itemObj, itemObj.img, "feature");
           }
-          await this.actor.createEmbeddedDocuments("Item", [itemObj]);
+          const createdMilestone = await this.actor.createEmbeddedDocuments("Item", [itemObj], {
+            skipGrantPrompt: true,
+          });
+          createdMilestoneItems.push(...(createdMilestone || []));
           createdAnyItems = true;
         }
       } else {
@@ -1313,5 +1343,29 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
 
     ui.notifications.info(`${this.actor.name} advanced to Level ${tgtLvl}! (${hpGainDesc})`);
     await this.close();
+
+    // Process remaining talent grants, track picks, and skill-point allocations cleanly after close
+    const actor = this.actor;
+    const allCreatedItems = [...createdTalentItems, ...createdMilestoneItems];
+    for (const ci of allCreatedItems) {
+      if (!ci || (ci.type !== "talent" && ci.type !== "feature")) continue;
+      const liveItem = actor.items?.get(ci.id) || ci;
+      try {
+        if (!isTalentGrantFullySatisfied(actor, liveItem)) {
+          await TalentGrantDialog.processTalentGrantsAndPicks(actor, liveItem);
+        }
+      } catch (err) {
+        console.error("mythcraft-essence-sheet | Error processing talent grants after level-up:", err);
+      }
+      try {
+        const grant = getTalentSkillPointGrant(liveItem);
+        const existingAlloc = liveItem.flags?.["mythcraft-essence-sheet"]?.skillAllocation;
+        if (grant && (!existingAlloc || Object.keys(existingAlloc).length === 0)) {
+          await TalentSkillAllocationDialog.promptAllocation(actor, liveItem, grant);
+        }
+      } catch (err) {
+        console.error("mythcraft-essence-sheet | Error prompting talent skill allocation after level-up:", err);
+      }
+    }
   }
 }

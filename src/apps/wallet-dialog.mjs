@@ -135,9 +135,11 @@ export function packBaseUnitsToCurrencies(totalBaseUnits, currencies) {
 }
 
 /**
- * Tabletop RPG payment deduction.
- * Always takes from the highest value currency first.
- * If breaking a higher denomination coin is needed, change is distributed back into lower denominations.
+ * Natural tabletop RPG payment deduction:
+ * 1. Spends directly from the chosen currency first.
+ * 2. Covers any remaining cost from smaller denominations (highest to lowest) without breaking larger coins.
+ * 3. If still short, breaks the smallest available denomination(s) needed and returns change into smaller denominations.
+ * 4. Guarantees total value conservation and zero negative coin counts.
  * @param {Record<string, number>} currentCounts
  * @param {number} costAmount
  * @param {object} chosenCurr
@@ -145,75 +147,97 @@ export function packBaseUnitsToCurrencies(totalBaseUnits, currencies) {
  * @returns {Record<string, number> | null}
  */
 export function executePurchaseDeduction(currentCounts, costAmount, chosenCurr, currencies) {
-  const counts = { ...currentCounts };
-  const costInBase = costAmount * chosenCurr.rate;
-  const totalBaseWealth = calculateTotalBaseUnits(counts, currencies);
+  if (!chosenCurr || !(chosenCurr.rate > 0) || !Array.isArray(currencies) || !currencies.length) {
+    return null;
+  }
 
-  if (totalBaseWealth < costInBase) {
+  const counts = {};
+  for (const c of currencies) {
+    counts[c.key] = Math.max(0, Math.floor(Number(currentCounts[c.key] ?? currentCounts[c.abbr] ?? 0) || 0));
+  }
+
+  const costInBase = Math.round(costAmount * chosenCurr.rate);
+  if (costInBase <= 0) {
+    return counts;
+  }
+
+  const beforeBase = calculateTotalBaseUnits(counts, currencies);
+  if (beforeBase < costInBase) {
     return null; // Insufficient funds
   }
 
-  // Sort currencies descending by rate (Diamond -> Qorn -> Silver -> Amber)
-  const sortedDesc = [...currencies].sort((a, b) => b.rate - a.rate);
-  let remainingCostInBase = costInBase;
+  let remainingBase = costInBase;
 
-  for (let i = 0; i < sortedDesc.length; i++) {
-    const c = sortedDesc[i];
-    const available = Number(counts[c.key] || 0);
-    if (available <= 0) continue;
+  // 1. Spend directly from chosenCurr first
+  const chosenAvail = counts[chosenCurr.key] || 0;
+  if (chosenAvail > 0) {
+    const used = Math.min(chosenAvail, Math.floor(remainingBase / chosenCurr.rate));
+    if (used > 0) {
+      counts[chosenCurr.key] -= used;
+      remainingBase -= used * chosenCurr.rate;
+    }
+  }
 
-    if (c.rate >= remainingCostInBase) {
-      // 1 coin of this highest available currency can cover the entire remaining cost
-      counts[c.key] -= 1;
-      let changeInBase = c.rate - remainingCostInBase;
-      remainingCostInBase = 0;
-
-      // Distribute change back into smaller denominations strictly below this currency
-      const changeCurrs = [...currencies].filter(curr => curr.rate < c.rate).sort((a, b) => b.rate - a.rate);
-      for (const ch of changeCurrs) {
-        const qty = Math.floor(changeInBase / ch.rate);
-        counts[ch.key] = (counts[ch.key] || 0) + qty;
-        changeInBase %= ch.rate;
-      }
-      return counts;
-    } else {
-      // Coin is smaller than remaining cost: use as many as needed/available
-      const neededQty = Math.floor(remainingCostInBase / c.rate);
-      const usedQty = Math.min(available, neededQty);
-
-      if (usedQty > 0) {
-        counts[c.key] -= usedQty;
-        remainingCostInBase -= (usedQty * c.rate);
-      }
-
-      if (remainingCostInBase === 0) {
-        return counts;
-      }
-
-      // If we still have coins of this denomination left and a fraction of cost remains:
-      if (counts[c.key] > 0 && remainingCostInBase > 0) {
-        counts[c.key] -= 1;
-        let changeInBase = c.rate - remainingCostInBase;
-        remainingCostInBase = 0;
-
-        const changeCurrs = [...currencies].filter(curr => curr.rate < c.rate).sort((a, b) => b.rate - a.rate);
-        for (const ch of changeCurrs) {
-          const qty = Math.floor(changeInBase / ch.rate);
-          counts[ch.key] = (counts[ch.key] || 0) + qty;
-          changeInBase %= ch.rate;
-        }
-        return counts;
+  // 2. Cover remaining cost from smaller denominations (strictly < chosenCurr.rate, highest to lowest)
+  if (remainingBase > 0) {
+    const smallerDesc = [...currencies]
+      .filter(c => c.rate < chosenCurr.rate)
+      .sort((a, b) => b.rate - a.rate);
+    for (const c of smallerDesc) {
+      if (remainingBase <= 0) break;
+      const avail = counts[c.key] || 0;
+      if (avail <= 0) continue;
+      const used = Math.min(avail, Math.floor(remainingBase / c.rate));
+      if (used > 0) {
+        counts[c.key] -= used;
+        remainingBase -= used * c.rate;
       }
     }
   }
 
-  if (remainingCostInBase <= 0) {
-    return counts;
+  // 3. If still short, break the smallest available denomination(s) needed and distribute change
+  if (remainingBase > 0) {
+    const sortedAsc = [...currencies].sort((a, b) => a.rate - b.rate);
+    for (const c of sortedAsc) {
+      if (remainingBase <= 0) break;
+      const avail = counts[c.key] || 0;
+      if (avail <= 0) continue;
+
+      if (avail * c.rate >= remainingBase) {
+        const needed = Math.ceil(remainingBase / c.rate);
+        counts[c.key] -= needed;
+        let changeBase = (needed * c.rate) - remainingBase;
+        remainingBase = 0;
+
+        if (changeBase > 0) {
+          const changeCurrs = [...currencies]
+            .filter(curr => curr.rate < c.rate)
+            .sort((a, b) => b.rate - a.rate);
+          for (const ch of changeCurrs) {
+            if (changeBase <= 0) break;
+            const qty = Math.floor(changeBase / ch.rate);
+            if (qty > 0) {
+              counts[ch.key] = (counts[ch.key] || 0) + qty;
+              changeBase -= qty * ch.rate;
+            }
+          }
+        }
+        break;
+      } else {
+        counts[c.key] = 0;
+        remainingBase -= avail * c.rate;
+      }
+    }
   }
 
-  // Fallback
-  const newTotalBase = totalBaseWealth - costInBase;
-  return packBaseUnitsToCurrencies(newTotalBase, currencies);
+  // 4. Verify total value conservation and zero negative coin counts
+  const afterBase = calculateTotalBaseUnits(counts, currencies);
+  const hasNegative = Object.values(counts).some(v => v < 0);
+  if (remainingBase !== 0 || hasNegative || (beforeBase - afterBase) !== costInBase) {
+    return packBaseUnitsToCurrencies(beforeBase - costInBase, currencies);
+  }
+
+  return counts;
 }
 
 export const ALLOWED_SHOP_ITEM_TYPES = new Set([

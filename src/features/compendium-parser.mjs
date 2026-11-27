@@ -830,6 +830,7 @@ export function getAvailableCompendiums() {
     bops: [],
     classes: [],
     magic: [],
+    spells: [],
     specTalents: [],
     equipment: [],
     all: [],
@@ -874,6 +875,8 @@ export function getAvailableCompendiums() {
         if (!grouped.classes.includes(pack)) grouped.classes.push(pack);
       } else if (customEntry.category === "magic") {
         if (!grouped.magic.includes(pack)) grouped.magic.push(pack);
+      } else if (customEntry.category === "spells" || customEntry.category === "spell") {
+        if (!grouped.spells.includes(pack)) grouped.spells.push(pack);
       } else if (customEntry.category === "specialization") {
         if (!grouped.specTalents.includes(pack)) grouped.specTalents.push(pack);
       } else if (customEntry.category === "lineage" || customEntry.category === "sublineage" || customEntry.category === "lineage-starting" || customEntry.category === "lineage-all") {
@@ -895,10 +898,18 @@ export function getAvailableCompendiums() {
       if (!grouped.classes.includes(pack)) grouped.classes.push(pack);
     } else if (OFFICIAL_PACK_NAMES.magic.some(k => collectionId.includes(k) || packTitle.includes(k))) {
       if (!grouped.magic.includes(pack)) grouped.magic.push(pack);
+    } else if (OFFICIAL_PACK_NAMES.spells.some(k => collectionId.includes(k) || packTitle.includes(k))) {
+      if (!grouped.spells.includes(pack)) grouped.spells.push(pack);
     } else if (OFFICIAL_PACK_NAMES.specTalents.some(k => collectionId.includes(k) || packTitle.includes(k))) {
       if (!grouped.specTalents.includes(pack)) grouped.specTalents.push(pack);
     } else if (OFFICIAL_PACK_NAMES.equipment.some(k => collectionId.includes(k) || packTitle.includes(k))) {
       if (!grouped.equipment.includes(pack)) grouped.equipment.push(pack);
+    }
+
+    // Also include packs whose id/title explicitly references spells or cantrips into grouped.spells
+    // without removing combined Magic & Spells packs from grouped.magic
+    if (OFFICIAL_PACK_NAMES.spells.some(k => collectionId.includes(k) || packTitle.includes(k))) {
+      if (!grouped.spells.includes(pack)) grouped.spells.push(pack);
     }
   }
 

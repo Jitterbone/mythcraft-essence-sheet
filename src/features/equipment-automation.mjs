@@ -1721,59 +1721,66 @@ export function initEquipmentAutomation() {
 }
 
 /**
- * Robustly patch WeaponModel.prototype.apc across all registries
-/**
- * Safely and accurately evaluates weapon APC formulas including math expressions
- * like "max(2, 4-@STR)", "4-STR, min 2", "max(2, 4-@attributes.str)", or plain numbers.
+ * Safely and accurately evaluates APC formulas including math expressions
+ * like "max(2, 4-@STR)", "4-STR, min 2", "5-AWR", "3+DEX, max 5",
+ * "max(2, 4-@attributes.str)", or plain numbers.
+ * Handles negative attribute values, Actor instances, mock actors with `system.attributes`,
+ * and plain rollData objects.
  * @param {string|number} formula
  * @param {Actor|object} [actorOrRollData]
  * @returns {number}
  */
 export function evaluateApcFormula(formula, actorOrRollData) {
-  if (typeof formula === "number") return formula;
+  if (typeof formula === "number") {
+    return Number.isFinite(formula) ? Math.max(0, Math.round(formula)) : 0;
+  }
   if (!formula || typeof formula !== "string") return 0;
   let trimmed = formula.trim().replace(/^(?:apc|ap)\s*[:=]?\s*/i, "").trim();
-  if (/^\d+$/.test(trimmed)) return parseInt(trimmed, 10);
+  if (/^-?\d+$/.test(trimmed)) return Math.max(0, parseInt(trimmed, 10));
 
-  // Convert "X - STR, min Y" or "X - STR (min Y)" or "X - STR, min: Y" format to "max(Y, X - @STR)"
-  const minMatch = trimmed.match(/^(.+?)(?:,|\()?\s*min(?:imum)?\s*[:=]?\s*(\d+)\)?$/i);
+  // Convert "X - STR, min Y" or "X - STR (min Y)" or "X - STR, min: Y" format to "max(Y, X - STR)"
+  const minMatch = trimmed.match(/^(.+?)(?:,|\()?\s*min(?:imum)?\s*[:=]?\s*(-?\d+)\)?$/i);
   if (minMatch) {
     trimmed = `max(${minMatch[2]}, ${minMatch[1].replace(/\($/, "").trim()})`;
+  } else {
+    // Convert "X + DEX, max Y" or "X + DEX (max Y)" format to "min(Y, X + DEX)"
+    const maxMatch = trimmed.match(/^(.+?)(?:,|\()?\s*max(?:imum)?\s*[:=]?\s*(-?\d+)\)?$/i);
+    if (maxMatch) {
+      trimmed = `min(${maxMatch[2]}, ${maxMatch[1].replace(/\($/, "").trim()})`;
+    }
   }
 
   // Get rollData object
   let rollData = {};
   if (actorOrRollData) {
     if (typeof actorOrRollData.getRollData === "function") {
-      rollData = actorOrRollData.getRollData();
+      rollData = actorOrRollData.getRollData() || {};
     } else {
       rollData = actorOrRollData;
     }
   }
 
-  // Add uppercase and lowercase aliases for attributes in rollData
-  const attrs = rollData?.attributes || {};
-  const data = {
-    ...rollData,
-    STR: attrs?.str?.value ?? attrs?.str ?? rollData?.str ?? 0,
-    DEX: attrs?.dex?.value ?? attrs?.dex ?? rollData?.dex ?? 0,
-    END: attrs?.end?.value ?? attrs?.end ?? rollData?.end ?? 0,
-    AWR: attrs?.awr?.value ?? attrs?.awr ?? rollData?.awr ?? 0,
-    INT: attrs?.int?.value ?? attrs?.int ?? rollData?.int ?? 0,
-    CHA: attrs?.cha?.value ?? attrs?.cha ?? rollData?.cha ?? 0,
-    LUCK: attrs?.luck?.value ?? attrs?.luck ?? rollData?.luck ?? 0,
-    COR: attrs?.cor?.value ?? attrs?.cor ?? rollData?.cor ?? 0,
-    str: attrs?.str?.value ?? attrs?.str ?? rollData?.str ?? 0,
-    dex: attrs?.dex?.value ?? attrs?.dex ?? rollData?.dex ?? 0,
-    end: attrs?.end?.value ?? attrs?.end ?? rollData?.end ?? 0,
-    awr: attrs?.awr?.value ?? attrs?.awr ?? rollData?.awr ?? 0,
-    int: attrs?.int?.value ?? attrs?.int ?? rollData?.int ?? 0,
-    cha: attrs?.cha?.value ?? attrs?.cha ?? rollData?.cha ?? 0,
-    luck: attrs?.luck?.value ?? attrs?.luck ?? rollData?.luck ?? 0,
-    cor: attrs?.cor?.value ?? attrs?.cor ?? rollData?.cor ?? 0,
-  };
+  // Resolve attributes from rollData.attributes or actorOrRollData.system.attributes
+  const attrs = rollData?.attributes || actorOrRollData?.system?.attributes || {};
+  const attrKeys = ["str", "dex", "end", "con", "int", "awr", "per", "wis", "cha", "luck", "agi", "cor", "san"];
+  const data = { ...rollData };
+  for (const k of attrKeys) {
+    const upper = k.toUpperCase();
+    const raw =
+      attrs?.[k]?.value ??
+      attrs?.[k] ??
+      attrs?.[upper]?.value ??
+      attrs?.[upper] ??
+      rollData?.[k] ??
+      rollData?.[upper] ??
+      0;
+    const num = Number(raw);
+    const val = Number.isFinite(num) ? num : 0;
+    data[k] = val;
+    data[upper] = val;
+  }
 
-  // Replace @attributes.<attr>.value, @attributes.<attr>, @STR, and standalone STR / DEX words
+  // Replace @attributes.<attr>.value, @attributes.<attr>, @ATTR, and standalone ATTR tokens
   const formatVal = (v) => (typeof v === "number" && v < 0 ? `(${v})` : String(v));
   let replaced = trimmed.replace(/@attributes\.([a-zA-Z]+)(?:\.value)?/gi, (m, k) => {
     const key = k.toUpperCase();
@@ -1783,7 +1790,7 @@ export function evaluateApcFormula(formula, actorOrRollData) {
     const key = k.toUpperCase();
     return formatVal(data[key] ?? 0);
   });
-  replaced = replaced.replace(/\b(STR|DEX|END|AWR|INT|CHA|LUCK|COR)\b/gi, (match) => {
+  replaced = replaced.replace(/\b(STR|DEX|END|CON|INT|AWR|PER|WIS|CHA|LUCK|AGI|COR|SAN)\b/gi, (match) => {
     const key = match.toUpperCase();
     return formatVal(data[key] ?? 0);
   });
@@ -1800,7 +1807,8 @@ export function evaluateApcFormula(formula, actorOrRollData) {
     // Fallback if evaluation fails
   }
 
-  return Number(trimmed) || 0;
+  const fallbackNum = Number(trimmed);
+  return Number.isFinite(fallbackNum) ? Math.max(0, Math.round(fallbackNum)) : 0;
 }
 
 /**
@@ -2463,14 +2471,22 @@ export async function toggleEquipShield(actor, item, targetHand = null) {
  * - "block": Blocks the action and shows a warning notification
  * - "warn": Allows the action and posts a warning card to chat
  * - "disabled": Disables the check completely
- * 
+ *
  * @param {Actor} actor
  * @param {number} cost - Required AP cost
- * @param {string} [actionName="Action"] - Name of the action, item, or spell
+ * @param {string|object} [actionNameOrOptions="Action"] - Name of the action, item, or spell, or an options object `{ actionName?, name? }`
  * @returns {Promise<boolean>} - True if action is allowed to proceed, false if blocked/cancelled
  */
-export async function checkAndEnforceAp(actor, cost, actionName = "Action") {
-  if (!actor || actor.type !== "character" || cost <= 0) return true;
+export async function checkAndEnforceAp(actor, cost, actionNameOrOptions = "Action") {
+  if (!actor || cost <= 0) return true;
+  if (actor.type && actor.type !== "character") return true;
+
+  const actionName =
+    typeof actionNameOrOptions === "string"
+      ? (actionNameOrOptions.trim() || "Action")
+      : (typeof actionNameOrOptions === "object" && actionNameOrOptions !== null
+          ? (actionNameOrOptions.actionName || actionNameOrOptions.name || "Action")
+          : "Action");
 
   const setting = getSetting("insufficientApBehavior", "confirm");
   if (setting === "disabled") return true;
@@ -2485,7 +2501,7 @@ export async function checkAndEnforceAp(actor, cost, actionName = "Action") {
 
   // 1. Block Action
   if (setting === "block") {
-    ui.notifications.warn(`Not enough Action Points! ${actionName} requires ${cost} AP, but you only have ${totalAvailableAp} AP available (${currentAp} AP${specialAp > 0 ? ` + ${specialAp} SAP` : ""}).`);
+    ui?.notifications?.warn?.(`Not enough Action Points! ${actionName} requires ${cost} AP, but you only have ${totalAvailableAp} AP available (${currentAp} AP${specialAp > 0 ? ` + ${specialAp} SAP` : ""}).`);
     return false;
   }
 
@@ -2517,7 +2533,7 @@ export async function checkAndEnforceAp(actor, cost, actionName = "Action") {
         <p class="ap-modal-question">Do you wish to proceed and perform this action anyway?</p>
       </div>
     `;
-    const DialogV2 = foundry.applications?.api?.DialogV2;
+    const DialogV2 = globalThis.foundry?.applications?.api?.DialogV2;
     if (DialogV2?.confirm) {
       const confirmed = await DialogV2.confirm({
         window: { title: "Insufficient Action Points" },
@@ -2559,20 +2575,24 @@ export async function checkAndEnforceAp(actor, cost, actionName = "Action") {
 
   // 3. Allow & Post Warning to Chat
   if (setting === "warn") {
-    ChatMessage.create({
-      speaker: ChatMessage.getSpeaker({ actor }),
-      content: `
-        <div class="mythcraft-statblock ap-exceeded-notice" style="border-left: 3px solid #f59e0b; background: rgba(245, 158, 11, 0.1); padding: 6px 10px; margin: 4px 0; border-radius: 4px;">
-          <div style="display:flex; align-items:center; gap:6px; color:#fbbf24; font-weight:700; font-size:12px;">
-            <i class="fas fa-triangle-exclamation"></i>
-            <span>Action Points Exceeded</span>
+    if (typeof ChatMessage !== "undefined" && typeof ChatMessage.create === "function") {
+      ChatMessage.create({
+        speaker: ChatMessage.getSpeaker({ actor }),
+        content: `
+          <div class="mythcraft-statblock ap-exceeded-notice" style="border-left: 3px solid #f59e0b; background: rgba(245, 158, 11, 0.1); padding: 6px 10px; margin: 4px 0; border-radius: 4px;">
+            <div style="display:flex; align-items:center; gap:6px; color:#fbbf24; font-weight:700; font-size:12px;">
+              <i class="fas fa-triangle-exclamation"></i>
+              <span>Action Points Exceeded</span>
+            </div>
+            <p style="margin: 4px 0 0; font-size: 11px; color: #fee2e2;">
+              <strong>${actor.name}</strong> used <strong>${actionName}</strong> (${cost} AP), exceeding available AP (${totalAvailableAp} AP).
+            </p>
           </div>
-          <p style="margin: 4px 0 0; font-size: 11px; color: #fee2e2;">
-            <strong>${actor.name}</strong> used <strong>${actionName}</strong> (${cost} AP), exceeding available AP (${totalAvailableAp} AP).
-          </p>
-        </div>
-      `,
-    });
+        `,
+      });
+    } else {
+      ui?.notifications?.warn?.(`[AP Warning] ${actor.name} used ${actionName} (${cost} AP), exceeding available AP (${totalAvailableAp} AP).`);
+    }
     return true;
   }
 

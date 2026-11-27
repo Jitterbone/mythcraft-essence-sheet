@@ -13,6 +13,7 @@ import { rollItemDamage, getActorCritHit, getActorCritFail } from "./essence-cha
 import DamageModificationDialog from "../apps/damage-modification-dialog.mjs";
 import { applyMessageRollMode } from "../features/roll-privacy.mjs";
 import ActiveEffectManager from "../apps/active-effect-manager.mjs";
+import { openImageFilePicker } from "../utils/sheet-helpers.mjs";
 
 const MODULE_PATH = (p) => `modules/mythcraft-essence-sheet/templates/essence/${p}`;
 
@@ -292,17 +293,11 @@ export default class EssenceSiegeWeaponSheet extends SiegeWeaponSheet {
 
     const attr = imgElement.dataset.edit || "img";
     const current = foundry.utils.getProperty(this.actor, attr);
-    const FilePickerClass = foundry.applications?.apps?.FilePicker?.implementation ?? FilePicker;
-    const fp = new FilePickerClass({
-      type: "image",
-      current: current,
-      callback: (path) => {
-        this.actor.update({ [attr]: path });
-      },
-      top: this.position.top + 40,
-      left: this.position.left + 10,
+    return openImageFilePicker(this.actor, current, {
+      field: attr,
+      top: this.position?.top != null ? this.position.top + 40 : undefined,
+      left: this.position?.left != null ? this.position.left + 10 : undefined,
     });
-    return fp.browse();
   }
 
   static async #createDoc(event, target) {

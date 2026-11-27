@@ -9,44 +9,19 @@ import { getSetting } from "../settings.mjs";
 import { getActorCritHit, getActorCritFail, hasAstoundingCritical } from "./luck-points.mjs";
 import { applyMessageRollMode } from "./roll-privacy.mjs";
 import { getSpellLibraryEntry, evaluateSpellScalingAndUpcharge } from "../data/spell-library.mjs";
-import { isBrassKnuckles, isUnarmedOrNaturalWeapon } from "./equipment-automation.mjs";
+import {
+  isBrassKnuckles,
+  isUnarmedOrNaturalWeapon,
+  evaluateApcFormula,
+  checkAndEnforceAp,
+} from "./equipment-automation.mjs";
 import {
   getActorActiveEffectBonuses,
   getWeaponFilteredApcReduction,
   getSpellFilteredCostModifiers,
 } from "./active-effect-engine.mjs";
-import { safeEvalMath } from "../utils/security.mjs";
 
-/**
- * Evaluates an APC formula string (e.g. "8-STR, min 4", "5-DEX", "3")
- * @param {string} formula
- * @param {Actor} actor
- * @returns {number}
- */
-export function evaluateApcFormula(formula, actor) {
-  if (!formula || typeof formula !== "string") return 3;
-  let cleanFormula = formula.trim();
-
-  const minMatch = cleanFormula.match(/^(.*?)[,\s]+min\s+(\d+)$/i);
-  if (minMatch) {
-    cleanFormula = `Math.max(${minMatch[1]}, ${minMatch[2]})`;
-  }
-  const maxMatch = cleanFormula.match(/^(.*?)[,\s]+max\s+(\d+)$/i);
-  if (maxMatch) {
-    cleanFormula = `Math.min(${maxMatch[1]}, ${maxMatch[2]})`;
-  }
-
-  const attrs = ["str", "dex", "end", "con", "int", "awr", "per", "wis", "cha", "luck", "agi", "cor", "san"];
-  for (const attr of attrs) {
-    const val = Number(actor?.system?.attributes?.[attr]?.value ?? actor?.system?.attributes?.[attr] ?? 0);
-    const reg = new RegExp(`@?${attr}\\b`, 'gi');
-    cleanFormula = cleanFormula.replace(reg, val);
-  }
-
-  const res = safeEvalMath(cleanFormula, 3);
-  if (Number.isFinite(res) && res >= 0) return res;
-  return 3;
-}
+export { evaluateApcFormula, checkAndEnforceAp };
 
 /**
  * Calculates effective APC for an item
@@ -143,77 +118,6 @@ export function calculateItemSP(item, actor = null) {
     }
   }
   return baseSpc;
-}
-
-/**
- * Checks and enforces AP sufficiency for an actor
- * @param {Actor} actor
- * @param {number} cost
- * @param {object} [options={}]
- * @returns {Promise<boolean>}
- */
-export async function checkAndEnforceAp(actor, cost, options = {}) {
-  if (!actor || cost <= 0) return true;
-  if (actor.type === "npc") return true; // NPCs are exempt
-
-  const behavior = getSetting("insufficientApBehavior", "confirm");
-  if (behavior === "disabled") return true;
-
-  const currentAp = Number(actor.system?.ap?.value ?? 0);
-  const currentSap = Number(actor.system?.ap?.special ?? 0);
-  const availableAp = currentAp + currentSap;
-
-  if (availableAp >= cost) return true;
-
-  const shortage = cost - availableAp;
-  const msg = `${actor.name} has only ${availableAp} AP (needs ${cost}, short by ${shortage}).`;
-
-  if (behavior === "block") {
-    ui.notifications.error(`[Insufficient AP] ${msg} Action blocked.`);
-    return false;
-  }
-
-  if (behavior === "warn") {
-    ui.notifications.warn(`[AP Warning] ${msg}`);
-    return true;
-  }
-
-  // Default: Confirm dialog
-  const apModalContent = `<p><strong>${actor.name}</strong> only has <strong>${availableAp} AP</strong> available, but this action costs <strong>${cost} AP</strong> (short by ${shortage} AP).</p><p>Do you want to proceed anyway?</p>`;
-  const DialogV2 = foundry.applications?.api?.DialogV2;
-  if (DialogV2?.confirm) {
-    const confirmed = await DialogV2.confirm({
-      window: { title: "Insufficient Action Points" },
-      content: apModalContent,
-      yes: { label: "Proceed Anyway", icon: "fas fa-check" },
-      no: { label: "Cancel Action", icon: "fas fa-times", default: true },
-      rejectClose: false,
-    });
-    return Boolean(confirmed);
-  }
-  if (typeof globalThis.Dialog !== "undefined") {
-    return new Promise((resolve) => {
-      new globalThis.Dialog({
-        title: "Insufficient Action Points",
-        content: apModalContent,
-        buttons: {
-          proceed: {
-            icon: '<i class="fas fa-check"></i>',
-            label: "Proceed Anyway",
-            callback: () => resolve(true),
-          },
-          cancel: {
-            icon: '<i class="fas fa-times"></i>',
-            label: "Cancel Action",
-            callback: () => resolve(false),
-          },
-        },
-        default: "cancel",
-        close: () => resolve(false),
-      }).render(true);
-    });
-  }
-  return true;
 }
 
 /**
@@ -345,7 +249,7 @@ export async function executeUnifiedAction(actor, item, options = {}) {
   const spCost = calculateItemSP(item);
 
   // 1. Check AP & SP
-  const canAp = isCombat ? await checkAndEnforceAp(actor, apCost, options) : true;
+  const canAp = isCombat ? await checkAndEnforceAp(actor, apCost, { ...options, actionName: options?.actionName || item.name }) : true;
   if (!canAp) return;
 
   const canSp = await checkAndEnforceSp(actor, spCost);

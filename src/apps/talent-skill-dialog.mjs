@@ -32,7 +32,9 @@ export default class TalentSkillAllocationDialog extends HandlebarsApplicationMi
 
     // Pre-populate existing allocation from item flags if already saved
     const existing = this.item?.flags?.[MODULE_ID]?.skillAllocation || {};
+    this._initialAllocated = { ...existing };
     this.allocated = { ...existing };
+    this._resolved = false;
     this._resolve = options.resolve || (() => {});
   }
 
@@ -87,7 +89,9 @@ export default class TalentSkillAllocationDialog extends HandlebarsApplicationMi
         || actorSkills[sk.name?.toLowerCase()]
         || {};
 
-      const currentScore = typeof sData === "number" ? sData : (Number(sData.bonus ?? sData.value ?? 0));
+      const rawScore = typeof sData === "number" ? sData : (Number(sData.bonus ?? sData.value ?? 0));
+      const initialPts = Number(this._initialAllocated?.[skKey] || 0);
+      const currentScore = rawScore - initialPts;
       const allocatedPts = Number(this.allocated[skKey] || 0);
       const newScore = currentScore + allocatedPts;
 
@@ -188,6 +192,7 @@ export default class TalentSkillAllocationDialog extends HandlebarsApplicationMi
       ui.notifications?.error("Failed to save skill point allocation.");
     }
 
+    this._resolved = true;
     this._resolve({ confirmed: true, allocated: this.allocated });
     await this.close();
   }
@@ -196,8 +201,18 @@ export default class TalentSkillAllocationDialog extends HandlebarsApplicationMi
    * Action handler: Cancel allocation dialog.
    */
   static async #onCancelAllocation(event, target) {
+    this._resolved = true;
     this._resolve({ confirmed: false, allocated: null });
     await this.close();
+  }
+
+  /** @inheritdoc */
+  _onClose(options) {
+    super._onClose?.(options);
+    if (!this._resolved) {
+      this._resolved = true;
+      this._resolve({ confirmed: false, allocated: null });
+    }
   }
 
   /**
@@ -235,7 +250,7 @@ export async function applySkillAllocationActiveEffect(actor, item, allocatedMap
     if (num > 0) {
       changes.push({
         key: `system.skills.${skKey}.bonus`,
-        mode: CONST.ACTIVE_EFFECT_MODES.ADD,
+        type: "add",
         value: String(num),
       });
     }
@@ -252,10 +267,9 @@ export async function applySkillAllocationActiveEffect(actor, item, allocatedMap
     changes,
     flags: {
       [MODULE_ID]: {
-        isCanonicalTalentEffect: true,
+        isCanonicalTalentEffect: false,
         isSkillAllocationEffect: true,
         sourceItemUuid: item.uuid,
-        canonicalTalentId: item.flags?.[MODULE_ID]?.canonicalTalentId || item.id,
         allocatedSkills: { ...allocatedMap },
       },
     },
@@ -288,9 +302,13 @@ export async function applySkillAllocationActiveEffect(actor, item, allocatedMap
       parentActor.prepareData?.();
     } catch (_) {}
 
-    for (const app of Object.values(ui.windows || {})) {
-      if (app.actor?.id === parentActor.id) {
-        app.render?.(false);
+    const openApps = new Set([
+      ...(foundry.applications?.instances?.values?.() || []),
+      ...Object.values(ui.windows || {}),
+    ]);
+    for (const app of openApps) {
+      if (app?.actor?.id === parentActor.id) {
+        app.render?.({ force: false });
       }
     }
   }

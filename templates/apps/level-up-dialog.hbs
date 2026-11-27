@@ -45,8 +45,7 @@
                 <input type="number"
                        class="target-level-input"
                        value="{{targetLevel}}"
-                       min="1" max="30"
-                       data-action="selectTargetLevel" />
+                       min="1" max="30" />
                 <button type="button" class="spin-btn inc-btn" data-action="increaseLevel" title="Increase Level">
                   <i class="fas fa-plus"></i>
                 </button>
@@ -129,7 +128,7 @@
                 {{{attributeRadarSvg}}}
               </div>
             {{/if}}
-            <div class="level-cap-note"><i class="fas fa-circle-info"></i> Max attribute at Level {{targetLevel}} is <strong>+{{levelCap}}</strong> (&#8970;Level/2&#8971; + 1).</div>
+            <div class="level-cap-note"><i class="fas fa-circle-info"></i> Max attribute at Level {{targetLevel}} is <strong>+{{levelCap}}</strong> (&#8968;Level/2&#8969; + 1).</div>
           </div>
 
           <div class="ccx-conduit-stem energized">
@@ -311,7 +310,7 @@
       {{!-- Sticky Ascension Action Footer --}}
       <footer class="level-up-dialog-footer lud-sticky-footer">
         <div class="dialog-form-buttons">
-          <button type="button" class="dialog-cancel-btn" data-action="close" onclick="this.closest('.application').querySelector('.close')?.click();">
+          <button type="button" class="dialog-cancel-btn" data-action="close">
             <i class="fas fa-times"></i> Cancel
           </button>
           <button type="submit" class="dialog-apply-btn">

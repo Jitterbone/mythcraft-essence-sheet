@@ -177,7 +177,15 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
   async loadCompendiumData() {
     const packs = getAvailableCompendiums();
 
-    const allLineageDocs = await loadPacksDocuments(packs.lineages);
+    // Load Lineage, BOPs, Specialization Talents, and Magic packs in parallel;
+    // load packs.magic once and partition into talents & spells; lazy-load equipment in applyToActor().
+    const [allLineageDocs, bopsDocs, specTalents, magicDocs] = await Promise.all([
+      loadPacksDocuments(packs.lineages),
+      loadPacksDocuments(packs.bops),
+      loadPacksDocuments(packs.specTalents),
+      loadPacksDocuments(packs.magic),
+    ]);
+
     this.data.allLineageDocs = allLineageDocs;
 
     // Lineage folders contain features as well as the actual lineage item.
@@ -224,7 +232,6 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     this.data.lineages = filteredLineages;
     this.data.lineages.sort((a, b) => a.name.localeCompare(b.name));
 
-    const bopsDocs = await loadPacksDocuments(packs.bops);
     this.data.allBopsDocs = bopsDocs;
 
     const isDocOfCategory = (d, categoryName) => {
@@ -261,9 +268,15 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       return d.type === "profession" || d.system?.category === "profession" || name.endsWith(" profession") || isDocOfCategory(d, "profession");
     }).sort((a, b) => a.name.localeCompare(b.name));
 
+    // Partition magicDocs into talents and spells
+    const magicTalents = [];
+    const rawSpells = [];
+    for (const doc of magicDocs) {
+      if (doc.type === "talent") magicTalents.push(doc);
+      else if (doc.type === "spell") rawSpells.push(doc);
+    }
+
     // Starting Talents: Specialization and Magic Entry talents (Level 1 characters cannot take Class talents)
-    const specTalents = await loadPacksDocuments(packs.specTalents);
-    const magicTalents = await loadPacksDocuments(packs.magic, { type: "talent" });
     const rawTalents = [...specTalents, ...magicTalents];
     const seenTalents = new Set();
     this.data.talents = [];
@@ -276,7 +289,6 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     }
 
     // Magic Spells & Cantrips
-    const rawSpells = await loadPacksDocuments(packs.magic, { type: "spell" });
     const seenSpells = new Set();
     this.data.availableSpells = [];
     for (const s of rawSpells) {
@@ -286,16 +298,13 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
         this.data.availableSpells.push(s);
       }
     }
-
-    // Equipment Compendium for Starting Gear Cloning & Stats
-    const allEquipmentDocs = await loadPacksDocuments(packs.equipment);
-    this.data.allEquipmentDocs = allEquipmentDocs;
   }
 
   /** @inheritdoc */
   async _prepareContext(options) {
-    if (this.data.lineages.length === 0) {
+    if (!this._compendiumsLoaded) {
       await this.loadCompendiumData();
+      this._compendiumsLoaded = true;
     }
 
     // 1. Detect and register Custom Attributes & Sanity
@@ -355,7 +364,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       value: val,
       isAtCap: val >= levelCap,
       canIncrease: val < levelCap && pool.remaining > 0,
-      canDecrease: val > -10,
+      canDecrease: val > -3,
     }));
 
     // Selected Lineage Data
@@ -385,18 +394,21 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     const selectedChoiceFeatures = [];
     const choiceGroupsWithState = (lineageParsed.choiceGroups || []).map(group => {
       const selectedId = this.data.selectedLineageChoices?.[group.key] || "";
-      const chosenOption = group.choices.find(c => c.id === selectedId);
-      if (chosenOption?.item) {
-        selectedChoiceFeatures.push(chosenOption.item);
+      const rawChosen = group.choices.find(c => c.id === selectedId);
+      if (rawChosen?.item) {
+        selectedChoiceFeatures.push(rawChosen.item);
       }
+      const choicesWithState = group.choices.map(c => ({
+        ...c,
+        img: resolveItemIcon(c.item || c, c.item?.img, "feature"),
+        isSelected: c.id === selectedId,
+      }));
+      const chosenOption = choicesWithState.find(c => c.id === selectedId) || null;
       return {
         ...group,
         selectedId,
         chosenOption,
-        choices: group.choices.map(c => ({
-          ...c,
-          isSelected: c.id === selectedId,
-        })),
+        choices: choicesWithState,
       };
     });
 
@@ -429,7 +441,10 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     // Evaluate availability for unique lineage features list ONLY on Step 1
     const lineageUniqueFeatures = this.currentStep === 1
       ? (lineageParsed.uniqueFeatures || []).map(feature => {
-          const avail = checkTalentAvailability(feature, [selectedLineage, ...activeStartingFeatures]);
+          const avail = checkTalentAvailability(feature, [selectedLineage, ...activeStartingFeatures], {
+            effectiveLevel: 1,
+            attributes: this.data.attributes,
+          });
           const fId = feature.id || feature._id;
           return {
             id: fId,
@@ -451,8 +466,8 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     // Keep legacy single-selection property in sync
     this.data.selectedFeatureId = this.data.selectedUniqueFeatureIds[0] || null;
 
-    // Calculate attribute bonuses from lineage + active starting features + selected unique features
-    const lineageBonusData = parseLineageAttributeBonusSources(selectedLineage, activeStartingFeatures, selectedUniqueFeatures[0]);
+    // Calculate attribute bonuses from lineage + active starting features + all selected unique features
+    const lineageBonusData = parseLineageAttributeBonusSources(selectedLineage, activeStartingFeatures, selectedUniqueFeatures);
     this.data.bonusAttributePoints = lineageBonusData.total;
     this.data.bonusAttributeSources = lineageBonusData.sources;
     const bonusAttributeSourcesTooltip = lineageBonusData.sources.map(s => `${s.name} (+${s.points})`).join(", ");
@@ -466,6 +481,38 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       selectedBackground._cachedParsed = parseBackgroundData(selectedBackground);
     }
     const parsedBackground = selectedBackground ? selectedBackground._cachedParsed : null;
+    if (parsedBackground?.startingGear) {
+      for (const gear of parsedBackground.startingGear) {
+        if (!gear.img) gear.img = resolveEquipmentIcon(gear.name, null, "gear");
+      }
+    }
+    const selectedBackgroundDesc = selectedBackground
+      ? String(selectedBackground.system?.description?.value ?? selectedBackground.system?.description ?? "")
+      : "";
+    const backgroundRequirementWarnings = [];
+    if (parsedBackground?.requirements) {
+      const reqs = parsedBackground.requirements;
+      if (reqs.lineages?.length > 0) {
+        const selLinBase = String(selectedLineage?.name || "").toLowerCase().replace(/\s*lineage$/i, "").trim();
+        const selSubLower = String(this.data.selectedSublineageName || "").toLowerCase().trim();
+        const matched = reqs.lineages.some(reqLin =>
+          selLinBase === reqLin || selLinBase.includes(reqLin) || selSubLower === reqLin || selSubLower.includes(reqLin)
+        );
+        if (!matched) {
+          const reqList = reqs.lineages.map(l => l.charAt(0).toUpperCase() + l.slice(1)).join(" or ");
+          backgroundRequirementWarnings.push(`Requires ${reqList} lineage (current: ${selectedLineage?.name || "None"}).`);
+        }
+      }
+      for (const attrReq of reqs.attributes || []) {
+        const curVal = Number(this.data.attributes?.[attrReq.key] ?? 0);
+        if (curVal < attrReq.min) {
+          backgroundRequirementWarnings.push(`Requires ${attrReq.label} (current: ${curVal >= 0 ? "+" : ""}${curVal}).`);
+        }
+      }
+      if (backgroundRequirementWarnings.length === 0 && reqs.raw && reqs.lineages.length === 0 && reqs.attributes.length === 0) {
+        backgroundRequirementWarnings.push(`Requirement: ${reqs.raw}`);
+      }
+    }
     const encouragedTag = (parsedBackground?.encouragedProfessions?.tag || "").trim().toLowerCase();
 
     // Backgrounds with No Professional Experience (e.g. Urchin) do not choose a profession at level 1
@@ -503,6 +550,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
 
     // Selected Profession Data
     const selectedProfession = this.data.professions.find(p => p.id === this.data.selectedProfessionId);
+    const selectedProfessionIsEncouraged = selectedProfession ? isEncouragedProfession(selectedProfession) : false;
     if (selectedProfession && !selectedProfession._cachedParsed) {
       selectedProfession._cachedParsed = parseProfessionData(selectedProfession);
     }
@@ -525,6 +573,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     const selectedProfession2 = isDualProfession
       ? this.data.professions.find(p => p.id === this.data.selectedProfessionId2)
       : null;
+    const selectedProfession2IsEncouraged = selectedProfession2 ? isEncouragedProfession(selectedProfession2) : false;
     if (selectedProfession2 && !selectedProfession2._cachedParsed) {
       selectedProfession2._cachedParsed = parseProfessionData(selectedProfession2);
     }
@@ -579,6 +628,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       ...selectedUniqueFeatures,
       selectedBackground,
       selectedProfession,
+      selectedProfession2,
     ].filter(Boolean);
 
     // Selected Talent Data
@@ -735,8 +785,9 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
 
     const parsedFeatureSkillData = activeLineageFeatures.map(f => parseFeatureSkillData(f));
     const lineageSkillPool = parsedFeatureSkillData.reduce((sum, f) => sum + f.points, 0);
-    const lineageSkillCap = Math.max(4, ...parsedFeatureSkillData.filter(f => f.points > 0).map(f => f.perSkillCap || 4));
-    const lineageSkillSourceNames = parsedFeatureSkillData.filter(f => f.points > 0).map(f => f.name).join(", ");
+    const lineageSkillCaps = parsedFeatureSkillData.filter(f => f.points > 0).map(f => f.perSkillCap || 4);
+    const lineageSkillCap = lineageSkillCaps.length > 0 ? Math.max(...lineageSkillCaps) : 4;
+    const lineageSkillSourceNames = parsedFeatureSkillData.filter(f => f.points > 0).map(f => f.name);
     const fixedLineageSkills = parsedFeatureSkillData.flatMap(f => f.fixedSkills || []);
 
     if (!this.data.allocatedLineageSkills) this.data.allocatedLineageSkills = {};
@@ -836,6 +887,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       selectedSpells,
       data: this.data,
       levelCap,
+      baseAttributePool,
       attributesList,
       pool,
       bonusAttributeSourcesTooltip,
@@ -876,7 +928,12 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       uniqueFeatures: lineageUniqueFeatures,
       lineageUniqueFeatures,
       eligibleUniqueFeatures: lineageUniqueFeatures.filter(f => f.isAvailable),
-      selectedUniqueFeatures,
+      selectedUniqueFeatures: selectedUniqueFeatures.map(f => ({
+        id: f.id || f._id,
+        name: f.name,
+        img: resolveItemIcon(f, f.img, "feature"),
+        description: f.system?.description?.value ?? f.system?.description ?? "",
+      })),
       selectedFeature: selectedUniqueFeatures[0] || null,
       hasSublineages: (lineageParsed.sublineages || []).length > 0,
       hasChoiceGroups: choiceGroupsWithState.length > 0,
@@ -885,6 +942,8 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       uniqueFeaturesRemaining: Math.max(0, uniqueCount - (this.data.selectedUniqueFeatureIds || []).length),
       lineageMilestones,
       selectedBackground,
+      selectedBackgroundDesc,
+      backgroundRequirementWarnings,
       parsedBackground,
       backgroundSkillSpent,
       backgroundSkillPool,
@@ -900,11 +959,13 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       fixedLineageSkills,
       availableProfessions,
       selectedProfession,
+      selectedProfessionIsEncouraged,
       parsedProfession,
       professionRankItems,
       isDualProfession,
       availableProfessions2,
       selectedProfession2,
+      selectedProfession2IsEncouraged,
       parsedProfession2,
       professionRankItems2,
       selectedTalent,
@@ -1068,15 +1129,13 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
         this.data.searches[searchKey] = e.target.value;
         const cursorPos = e.target.selectionStart;
         if (this._searchDebounceTimer) clearTimeout(this._searchDebounceTimer);
-        this._searchDebounceTimer = setTimeout(() => {
-          this.render();
-          setTimeout(() => {
-            const freshInput = this.element?.querySelector(`input.wizard-search-input[data-search="${searchKey}"]`);
-            if (freshInput) {
-              freshInput.focus();
-              try { freshInput.setSelectionRange(cursorPos, cursorPos); } catch (_) {}
-            }
-          }, 16);
+        this._searchDebounceTimer = setTimeout(async () => {
+          await this.render();
+          const freshInput = this.element?.querySelector(`input.wizard-search-input[data-search="${searchKey}"]`);
+          if (freshInput) {
+            freshInput.focus();
+            try { freshInput.setSelectionRange(cursorPos, cursorPos); } catch (_) {}
+          }
         }, 140);
       });
     });
@@ -1224,7 +1283,9 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
         return;
       }
       const selectedLineage = this.data.lineages.find(l => l.id === this.data.selectedLineageId);
-      const lineageParsed = resolveLineageFeatures(selectedLineage, this.data.allLineageDocs || []);
+      const lineageParsed = (this._cachedLineageId === (this.data.selectedLineageId || null) && this._cachedLineageParsed)
+        ? this._cachedLineageParsed
+        : resolveLineageFeatures(selectedLineage, this.data.allLineageDocs || []);
 
       if (lineageParsed.sublineages.length > 0 && !this.data.selectedSublineageName) {
         ui.notifications.warn("Please choose a Sublineage before proceeding.");
@@ -1255,16 +1316,45 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     }
 
     if (this.currentStep === 4) {
-      // For Knave (dual profession), both professions must be confirmed
+      if (!this.data.selectedBackgroundId) {
+        ui.notifications.warn("Please select a Background before proceeding.");
+        return;
+      }
       const bg = this.data.backgrounds.find(b => b.id === this.data.selectedBackgroundId);
-      const parsedBg = bg ? parseBackgroundData(bg) : null;
+      const parsedBg = bg ? (bg._cachedParsed || (bg._cachedParsed = parseBackgroundData(bg))) : null;
+
+      if (!parsedBg?.hasNoProfession) {
+        if (!this.data.selectedProfessionId) {
+          ui.notifications.warn("Please select a Profession before proceeding.");
+          return;
+        }
+        const prof1 = this.data.professions.find(p => p.id === this.data.selectedProfessionId);
+        const parsedProf1 = prof1 ? (prof1._cachedParsed || (prof1._cachedParsed = parseProfessionData(prof1))) : null;
+        const neededChoices1 = parsedProf1?.choiceSkills?.count ?? 0;
+        if (neededChoices1 > 0 && (this.data.selectedProfessionSkills || []).length < neededChoices1) {
+          ui.notifications.warn(`Please select ${neededChoices1} choice skill${neededChoices1 > 1 ? "s" : ""} for ${prof1.name} before proceeding.`);
+          return;
+        }
+      }
+
       if (parsedBg?.dualProfession) {
         if (!this.data.professionConfirmed) {
           ui.notifications.warn("Please select and confirm your first profession before proceeding.");
           return;
         }
-        if (!this.data.professionConfirmed2) {
+        if (!this.data.selectedProfessionId2 || !this.data.professionConfirmed2) {
           ui.notifications.warn("The Knave background allows two professions. Please select and confirm your second profession before proceeding.");
+          return;
+        }
+        if (this.data.selectedProfessionId2 === this.data.selectedProfessionId) {
+          ui.notifications.warn("Your second profession must be different from your first.");
+          return;
+        }
+        const prof2 = this.data.professions.find(p => p.id === this.data.selectedProfessionId2);
+        const parsedProf2 = prof2 ? (prof2._cachedParsed || (prof2._cachedParsed = parseProfessionData(prof2))) : null;
+        const neededChoices2 = parsedProf2?.choiceSkills?.count ?? 0;
+        if (neededChoices2 > 0 && (this.data.selectedProfessionSkills2 || []).length < neededChoices2) {
+          ui.notifications.warn(`Please select ${neededChoices2} choice skill${neededChoices2 > 1 ? "s" : ""} for ${prof2.name} before proceeding.`);
           return;
         }
       }
@@ -1276,7 +1366,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
         return;
       }
       const talent = this.data.talents.find(t => t.id === this.data.selectedTalentId);
-      const parsed = talent ? parseTalentData(talent) : null;
+      const parsed = talent ? (talent._cachedParsed || (talent._cachedParsed = parseTalentData(talent))) : null;
       if (parsed?.extraStackTalents > 0) {
         const selectedCount = (this.data.selectedExtraTalentIds || []).length;
         if (selectedCount < parsed.extraStackTalents) {
@@ -1364,7 +1454,10 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     const selectedLineage = this.data.lineages.find(l => l.id === this.data.selectedLineageId);
     const featureDoc = (this.data.allLineageDocs || []).find(d => (d.id || d._id) === id);
     if (featureDoc) {
-      const avail = checkTalentAvailability(featureDoc, [selectedLineage, ...(this.data.lineageStartingFeatures || [])]);
+      const avail = checkTalentAvailability(featureDoc, [selectedLineage, ...(this.data.lineageStartingFeatures || [])], {
+        effectiveLevel: 1,
+        attributes: this.data.attributes,
+      });
       if (!avail.isAvailable) {
         ui.notifications.warn(avail.prereqTooltip || "Prerequisites not met for this feature.");
         return;
@@ -1413,6 +1506,10 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     const levelCap = getAttributeLevelCap(1);
 
     const next = cur + delta;
+    if (delta < 0 && next < -3) {
+      ui.notifications.warn("Attributes cannot be reduced below -3 at level 1.");
+      return;
+    }
     if (delta > 0) {
       const basePool = this._getBaseAttributePool();
       const pool = calculateAttributePool(this.data.attributes, this.data.bonusAttributePoints, basePool);
@@ -1444,6 +1541,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     this.data.backgroundConfirmed = Boolean(bgId);
     this.data.selectedProfessionId = null;
     this.data.professionConfirmed = false;
+    this.data.selectedProfessionSkills = [];
     this.data.selectedProfessionId2 = null;
     this.data.professionConfirmed2 = false;
     this.data.selectedProfessionSkills2 = [];
@@ -1465,7 +1563,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     const next = Math.max(0, cur + delta);
 
     const bg = this.data.backgrounds.find(b => b.id === this.data.selectedBackgroundId);
-    const parsed = bg ? parseBackgroundData(bg) : null;
+    const parsed = bg ? (bg._cachedParsed || (bg._cachedParsed = parseBackgroundData(bg))) : null;
     const cap = getBackgroundSkillCap(parsed, skill, category);
     const maxPool = parsed?.skillPoints ?? 12;
 
@@ -1505,7 +1603,12 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     });
     const parsedFeatureSkillData = activeLineageFeatures.map(f => parseFeatureSkillData(f)).filter(f => f.points > 0);
     const maxPool = parsedFeatureSkillData.reduce((sum, f) => sum + f.points, 0);
-    const cap = Math.max(4, ...parsedFeatureSkillData.map(f => f.perSkillCap || 4));
+    const skillLower = String(skill || "").toLowerCase().trim();
+    const matchingFeature = parsedFeatureSkillData.find(f =>
+      (f.skillCategories || []).some(cat => (cat.skills || []).some(s => String(s.name || "").toLowerCase().trim() === skillLower))
+    );
+    const caps = parsedFeatureSkillData.map(f => f.perSkillCap || 4);
+    const cap = matchingFeature?.perSkillCap || (caps.length > 0 ? Math.max(...caps) : 4);
 
     if (delta > 0) {
       const currentSpent = Object.values(this.data.allocatedLineageSkills).reduce((sum, v) => sum + (Number(v) || 0), 0);
@@ -1533,6 +1636,11 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     const profId = target.dataset.professionId || target.closest("[data-profession-id]")?.dataset.professionId;
     const cardId = target.dataset.cardId || target.closest("[data-card-id]")?.dataset.cardId;
     this.data.selectedProfessionId = profId;
+    if (profId && profId === this.data.selectedProfessionId2) {
+      this.data.selectedProfessionId2 = null;
+      this.data.professionConfirmed2 = false;
+      this.data.selectedProfessionSkills2 = [];
+    }
     if (cardId) this.data.expandedCardIds.add(cardId);
     this.data.selectedProfessionSkills = [];
     this.data.professionConfirmed = Boolean(profId);
@@ -1550,7 +1658,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
   static _onToggleProfessionSkill(event, target) {
     const skillName = target.dataset.skill;
     const prof = this.data.professions.find(p => p.id === this.data.selectedProfessionId);
-    const parsed = prof ? parseProfessionData(prof) : null;
+    const parsed = prof ? (prof._cachedParsed || (prof._cachedParsed = parseProfessionData(prof))) : null;
     const maxChoices = parsed?.choiceSkills?.count ?? 0;
 
     const idx = this.data.selectedProfessionSkills.indexOf(skillName);
@@ -1593,7 +1701,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
   static _onToggleProfessionSkill2(event, target) {
     const skillName = target.dataset.skill;
     const prof = this.data.professions.find(p => p.id === this.data.selectedProfessionId2);
-    const parsed = prof ? parseProfessionData(prof) : null;
+    const parsed = prof ? (prof._cachedParsed || (prof._cachedParsed = parseProfessionData(prof))) : null;
     const maxChoices = parsed?.choiceSkills?.count ?? 0;
 
     const idx = this.data.selectedProfessionSkills2.indexOf(skillName);
@@ -1617,7 +1725,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       return;
     }
     const talent = this.data.talents.find(t => t.id === target.dataset.talentId);
-    const parsed = talent ? parseTalentData(talent) : null;
+    const parsed = talent ? (talent._cachedParsed || (talent._cachedParsed = parseTalentData(talent))) : null;
     this.data.selectedTalentId = target.dataset.talentId;
     this.data.expandedCardIds.add(target.dataset.cardId);
     this.data.selectedExtraTalentIds = [];
@@ -1632,7 +1740,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
   static _onToggleExtraTalent(event, target) {
     const id = target.dataset.talentId;
     const talent = this.data.talents.find(t => t.id === this.data.selectedTalentId);
-    const parsed = talent ? parseTalentData(talent) : null;
+    const parsed = talent ? (talent._cachedParsed || (talent._cachedParsed = parseTalentData(talent))) : null;
     const maxExtra = parsed?.extraStackTalents ?? 2;
 
     const idx = this.data.selectedExtraTalentIds.indexOf(id);
@@ -1641,7 +1749,26 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     } else {
       const extraItem = this.data.talents.find(t => t.id === id);
       if (extraItem && talent) {
-        const avail = checkTalentAvailability(extraItem, [talent]);
+        const selectedLineage = this.data.lineages.find(l => l.id === this.data.selectedLineageId);
+        const selectedUniqueDocs = (this.data.selectedUniqueFeatureIds || [])
+          .map(fid => (this.data.allLineageDocs || []).find(d => (d.id || d._id) === fid))
+          .filter(Boolean);
+        const selectedBg = this.data.backgrounds.find(b => b.id === this.data.selectedBackgroundId);
+        const selectedProf = this.data.professions.find(p => p.id === this.data.selectedProfessionId);
+        const selectedProf2 = this.data.professions.find(p => p.id === this.data.selectedProfessionId2);
+        const knownItemsForPrereq = [
+          selectedLineage,
+          ...(this.data.lineageStartingFeatures || []),
+          ...selectedUniqueDocs,
+          selectedBg,
+          selectedProf,
+          selectedProf2,
+          talent,
+        ].filter(Boolean);
+        const avail = checkTalentAvailability(extraItem, knownItemsForPrereq, {
+          effectiveLevel: 1,
+          attributes: this.data.attributes,
+        });
         if (!avail.isAvailable) {
           ui.notifications.warn(avail.prereqTooltip || "Prerequisites not met for this talent.");
           return;
@@ -1682,30 +1809,114 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
   }
 
   static async _onFinalize(event, target) {
-    const basePool = this._getBaseAttributePool();
-    const pool = calculateAttributePool(this.data.attributes, this.data.bonusAttributePoints, basePool);
-    if (pool.remaining < 0) {
-      ui.notifications.error("Attribute points are over-allocated. Please correct before completing.");
-      return;
+    if (this._isFinalizing) return;
+    this._isFinalizing = true;
+
+    try {
+      // Re-validate Step 1 (Lineage)
+      if (!this.data.selectedLineageId) {
+        ui.notifications.warn("Please select a Lineage before completing character creation.");
+        return;
+      }
+      const selectedLineage = this.data.lineages.find(l => l.id === this.data.selectedLineageId);
+      const lineageParsed = (this._cachedLineageId === (this.data.selectedLineageId || null) && this._cachedLineageParsed)
+        ? this._cachedLineageParsed
+        : resolveLineageFeatures(selectedLineage, this.data.allLineageDocs || []);
+      if (lineageParsed.sublineages.length > 0 && !this.data.selectedSublineageName) {
+        ui.notifications.warn("Please choose a Sublineage before completing character creation.");
+        return;
+      }
+      for (const group of lineageParsed.choiceGroups || []) {
+        if (!this.data.selectedLineageChoices?.[group.key]) {
+          ui.notifications.warn(`Please choose an option for ${group.name} before completing character creation.`);
+          return;
+        }
+      }
+      if (lineageParsed.uniqueCount > 0 && (this.data.selectedUniqueFeatureIds || []).length < lineageParsed.uniqueCount) {
+        ui.notifications.warn(`Please select ${lineageParsed.uniqueCount} Unique Feature${lineageParsed.uniqueCount > 1 ? "s" : ""} before completing character creation.`);
+        return;
+      }
+
+      // Re-validate Step 2 (Attributes)
+      const basePool = this._getBaseAttributePool();
+      const pool = calculateAttributePool(this.data.attributes, this.data.bonusAttributePoints, basePool);
+      if (pool.remaining < 0) {
+        ui.notifications.error("Attribute points are over-allocated. Please correct before completing.");
+        return;
+      }
+
+      // Re-validate Step 4 (Background & Profession)
+      if (!this.data.selectedBackgroundId) {
+        ui.notifications.warn("Please select a Background before completing character creation.");
+        return;
+      }
+      const bg = this.data.backgrounds.find(b => b.id === this.data.selectedBackgroundId);
+      const parsedBg = bg ? (bg._cachedParsed || (bg._cachedParsed = parseBackgroundData(bg))) : null;
+      if (!parsedBg?.hasNoProfession && !this.data.selectedProfessionId) {
+        ui.notifications.warn("Please select a Profession before completing character creation.");
+        return;
+      }
+      if (parsedBg?.dualProfession) {
+        if (!this.data.selectedProfessionId2 || this.data.selectedProfessionId2 === this.data.selectedProfessionId) {
+          ui.notifications.warn("Please select two distinct Professions for the Knave background before completing character creation.");
+          return;
+        }
+      }
+
+      // Re-validate Step 5 (Starting Talent)
+      if (!this.data.selectedTalentId) {
+        ui.notifications.warn("Please select a starting Talent before completing character creation.");
+        return;
+      }
+      const talent = this.data.talents.find(t => t.id === this.data.selectedTalentId);
+      const parsedTalent = talent ? (talent._cachedParsed || (talent._cachedParsed = parseTalentData(talent))) : null;
+      if (parsedTalent?.extraStackTalents > 0) {
+        const selectedCount = (this.data.selectedExtraTalentIds || []).length;
+        if (selectedCount < parsedTalent.extraStackTalents) {
+          const stackLabel = (parsedTalent.magicStackTag || "magic").toUpperCase();
+          ui.notifications.warn(`Please select ${parsedTalent.extraStackTalents} additional talents from the ${stackLabel} stack before completing (${selectedCount}/${parsedTalent.extraStackTalents} selected).`);
+          return;
+        }
+      }
+
+      const linName = selectedLineage?.name || "Adventurer";
+      const profName = this.data.professions.find(p => p.id === this.data.selectedProfessionId)?.name || "";
+      const subtitle = `Level 1 ${linName}${profName ? ` • ${profName}` : ""}`;
+
+      await playAwakeningFinaleSequence(this.element, this.actor, "HERO AWAKENED", subtitle);
+      await this.applyToActor();
+      this.close();
+      ui.notifications.info(`Character Creation Complete for ${this.actor.name}!`);
+    } finally {
+      this._isFinalizing = false;
     }
-
-    const linName = this.data.lineages.find(l => l.id === this.data.selectedLineageId)?.name || "Adventurer";
-    const profName = this.data.professions.find(p => p.id === this.data.selectedProfessionId)?.name || "";
-    const subtitle = `Level 1 ${linName}${profName ? ` • ${profName}` : ""}`;
-
-    await playAwakeningFinaleSequence(this.element, this.actor, "HERO AWAKENED", subtitle);
-    await this.applyToActor();
-    this.close();
-    ui.notifications.info(`Character Creation Complete for ${this.actor.name}!`);
   }
 
   /**
    * Applies all finalized selections directly onto the actor.
    */
   async applyToActor() {
+    // Lazy-load Equipment Compendium only when applying character creation
+    if (!this.data.allEquipmentDocs) {
+      const packs = getAvailableCompendiums();
+      this.data.allEquipmentDocs = await loadPacksDocuments(packs.equipment);
+    }
+
     const updates = {
       "system.level": 1,
     };
+
+    // Copy non-null numeric speeds from selectedLineage.system.baseSpeed
+    const selectedLineage = this.data.selectedLineageId
+      ? this.data.lineages.find(item => item.id === this.data.selectedLineageId)
+      : null;
+    if (selectedLineage?.system?.baseSpeed && typeof selectedLineage.system.baseSpeed === "object") {
+      for (const [moveType, speedVal] of Object.entries(selectedLineage.system.baseSpeed)) {
+        if (speedVal !== null && speedVal !== undefined && speedVal !== "" && Number.isFinite(Number(speedVal))) {
+          updates[`system.movement.${moveType}`] = Number(speedVal);
+        }
+      }
+    }
 
     for (const [attrKey, attrVal] of Object.entries(this.data.attributes)) {
       updates[`system.attributes.${attrKey}`] = attrVal || 0;
@@ -1721,17 +1932,22 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     let finalHp = 10 + 1 + (1 * hpData.setHp);
 
     if (this.data.hpMode === "roll") {
-      const roll = new Roll(`10 + 1 + 1${hpData.die}`);
-      await roll.evaluate();
-      finalHp = roll.total;
-      await roll.toMessage({
-        flavor: `${this.actor.name} — Starting Hit Points Roll (Level 1)`,
-        speaker: ChatMessage.getSpeaker({ actor: this.actor }),
-      });
+      if (hpData.die) {
+        const roll = new Roll(`10 + 1 + 1${hpData.die}`);
+        await roll.evaluate();
+        finalHp = roll.total;
+        await roll.toMessage({
+          flavor: `${this.actor.name} — Starting Hit Points Roll (Level 1)`,
+          speaker: ChatMessage.getSpeaker({ actor: this.actor }),
+        });
+      } else {
+        finalHp = 10 + 1;
+      }
     }
 
     updates["system.hp.max"] = finalHp;
     updates["system.hp.value"] = finalHp;
+    updates["flags.mythcraft-essence-sheet.maxHp"] = finalHp;
 
     // 1b. Action Points (AP) calculation from Coordination (COR)
     const corVal = Number(this.data.attributes.cor) || 0;
@@ -1741,7 +1957,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
 
     // 2. Starting Wealth
     const bg = this.data.backgrounds.find(b => b.id === this.data.selectedBackgroundId);
-    const parsedBg = bg ? parseBackgroundData(bg) : null;
+    const parsedBg = bg ? (bg._cachedParsed || (bg._cachedParsed = parseBackgroundData(bg))) : null;
     let startingWealth = parsedBg?.startingWealth?.average || 104;
 
     if (this.data.wealthMode === "roll" && parsedBg?.startingWealth?.formula) {
@@ -1762,7 +1978,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     const skillListCfg = globalThis.mythcraft?.CONFIG?.skills?.list || CONFIG?.MYTHCRAFT?.skills?.list || {};
     const findSkillKey = (rawName) => {
       if (!rawName) return "";
-      const clean = rawName.replace(/\*/g, "").trim();
+      const clean = rawName.replace(/[\*\[\]]/g, " ").replace(/\s+/g, " ").trim();
       const lower = clean.toLowerCase();
       const slug = lower.replace(/[^a-z0-9]/g, "");
       for (const k of Object.keys(skillListCfg)) {
@@ -1825,7 +2041,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
 
     // Profession skills
     const prof = this.data.professions.find(p => p.id === this.data.selectedProfessionId);
-    const parsedProf = prof ? parseProfessionData(prof) : null;
+    const parsedProf = prof ? (prof._cachedParsed || (prof._cachedParsed = parseProfessionData(prof))) : null;
     if (parsedProf) {
       for (const fSkill of parsedProf.fixedSkills) {
         const key = findSkillKey(fSkill.name);
@@ -1841,7 +2057,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
 
     // Knave second profession skills
     const prof2 = parsedBg?.dualProfession ? this.data.professions.find(p => p.id === this.data.selectedProfessionId2) : null;
-    const parsedProf2 = prof2 ? parseProfessionData(prof2) : null;
+    const parsedProf2 = prof2 ? (prof2._cachedParsed || (prof2._cachedParsed = parseProfessionData(prof2))) : null;
     if (parsedProf2) {
       for (const fSkill of parsedProf2.fixedSkills) {
         const key = findSkillKey(fSkill.name);
@@ -1884,7 +2100,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
 
     // 4. Magic Power Level, Spell Points & Magic Attribute
     const startingTalent = this.data.talents.find(t => t.id === this.data.selectedTalentId);
-    const parsedStartingTalent = startingTalent ? parseTalentData(startingTalent) : null;
+    const parsedStartingTalent = startingTalent ? (startingTalent._cachedParsed || (startingTalent._cachedParsed = parseTalentData(startingTalent))) : null;
     if (parsedStartingTalent?.isMagicEntry) {
       const spAmount = parsedStartingTalent.spBonus || 10;
       updates["system.sp.max"] = spAmount;
@@ -1939,7 +2155,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     const addTalentAndGrants = (talentDoc) => {
       if (!talentDoc || typeof talentDoc.toObject !== "function") return;
       itemsToCreate.push(talentDoc.toObject());
-      const parsed = parseTalentData(talentDoc);
+      const parsed = talentDoc._cachedParsed || (talentDoc._cachedParsed = parseTalentData(talentDoc));
       for (const grant of parsed.grantedTalents || []) {
         if (grant.type === "grant_talent" && grant.talentName) {
           const gClean = String(grant.talentName).toLowerCase().trim();
@@ -2089,6 +2305,14 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       }
     };
 
+    if (selectedLineage) await processItemGrantAdvancements(selectedLineage);
+    for (const feature of this.data.lineageStartingFeatures || []) {
+      if (feature) await processItemGrantAdvancements(feature);
+    }
+    for (const featureId of (this.data.selectedUniqueFeatureIds || [])) {
+      const feature = (this.data.allLineageDocs || []).find(item => (item.id || item._id) === featureId);
+      if (feature) await processItemGrantAdvancements(feature);
+    }
     if (bg) await processItemGrantAdvancements(bg);
     if (prof) await processItemGrantAdvancements(prof);
     if (prof2) await processItemGrantAdvancements(prof2);
@@ -2097,19 +2321,23 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     if (parsedProf?.startingGear) await addGearItems(parsedProf.startingGear, "profession starting equipment");
     if (parsedProf2?.startingGear) await addGearItems(parsedProf2.startingGear, "profession starting equipment");
 
-    // Deduplicate by name: for stackable gear (same name from two professions), stack quantity
-    const seenNames = new Map(); // name -> index in uniqueItemsToCreate
+    // Deduplicate by type:name — only stack quantities for equipment types
+    const STACKABLE_TYPES = new Set(["gear", "equipment", "weapon", "armor", "consumable", "tool", "loot", "item", "container"]);
+    const seenNames = new Map(); // type:name -> index in uniqueItemsToCreate
     const uniqueItemsToCreate = [];
     for (const itemData of itemsToCreate) {
-      const key = String(itemData.name || "").toLowerCase().trim();
+      const nameKey = String(itemData.name || "").toLowerCase().trim();
+      const typeKey = String(itemData.type || "item").toLowerCase().trim();
+      const key = `${typeKey}:${nameKey}`;
       if (seenNames.has(key)) {
-        // If it's a stackable gear item, add the quantities instead of skipping
-        const existingIdx = seenNames.get(key);
-        const existing = uniqueItemsToCreate[existingIdx];
-        const existingQty = Number(existing?.system?.quantity) || 1;
-        const newQty = Number(itemData?.system?.quantity) || 1;
-        if (existing?.system?.quantity !== undefined) {
-          existing.system.quantity = existingQty + newQty;
+        if (STACKABLE_TYPES.has(typeKey)) {
+          const existingIdx = seenNames.get(key);
+          const existing = uniqueItemsToCreate[existingIdx];
+          const existingQty = Number(existing?.system?.quantity) || 1;
+          const newQty = Number(itemData?.system?.quantity) || 1;
+          if (existing?.system?.quantity !== undefined) {
+            existing.system.quantity = existingQty + newQty;
+          }
         }
         continue;
       }
@@ -2156,7 +2384,8 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     if (!isUnbuilt) return;
 
     // Check if a wizard or startup dialog is already open for this actor
-    const openWizard = Object.values(ui.windows || {}).find(w => w instanceof CharacterCreationWizard && w.actor?.id === actor.id);
+    const openWizard = Array.from(foundry.applications?.instances?.values?.() ?? [])
+      .find(w => w instanceof CharacterCreationWizard && w.actor?.id === actor.id);
     if (openWizard) return;
 
     new Dialog({

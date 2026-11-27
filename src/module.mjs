@@ -264,9 +264,7 @@ Hooks.once("init", () => {
     }
     if (!message) return;
 
-    if (root.dataset.essenceEnriched === "true" && root.querySelector(".chat-defense-target-badge")) {
-      return;
-    }
+    if (root.dataset.essenceEnriched === "true") return;
     root.dataset.essenceEnriched = "true";
 
     // 0. Format attribute check titles & clean unlocalized keys in chat card headers
@@ -987,21 +985,15 @@ Hooks.once("init", () => {
       });
     };
     cleanDuplicateSpellButtons();
-    if (typeof MutationObserver !== "undefined" && !root._essenceSpellObserver) {
+    if (isRecent && typeof MutationObserver !== "undefined" && !root._essenceSpellObserver) {
       const obs = new MutationObserver(() => cleanDuplicateSpellButtons());
       obs.observe(root, { childList: true, subtree: true });
       root._essenceSpellObserver = obs;
       setTimeout(() => obs.disconnect(), 10000);
     }
-    setTimeout(cleanDuplicateSpellButtons, 50);
-    setTimeout(cleanDuplicateSpellButtons, 250);
-    setTimeout(cleanDuplicateSpellButtons, 800);
-    setTimeout(cleanDuplicateSpellButtons, 1800);
-    setTimeout(cleanDuplicateSpellButtons, 3000);
   }
   };
 
-  Hooks.on("renderChatMessage", handleChatMessageRender);
   Hooks.on("renderChatMessageHTML", handleChatMessageRender);
 
   patchFeatureUsesMaxFormula();
@@ -1538,9 +1530,6 @@ Hooks.once("ready", async () => {
     }
   }
 
-  // Ensure theme is applied on client ready
-  applyEssenceTheme();
-
   // Expose Tag, Defense, Damage, Combat, AP/SP & Rest API globally
   const moduleObj = game.modules.get(MODULE_ID);
   if (moduleObj) {
@@ -1753,55 +1742,6 @@ document.addEventListener("click", async (event) => {
         return;
       }
       await refundSP(actor, amount);
-    }
-    return;
-  }
-
-  // 4. Apply Damage to Selected Tokens
-  const applyDmgBtn = event.target.closest(".apply-damage-btn, .apply-damage, [data-action='applyDamageToSelected'], [data-action='apply-damage']");
-  if (applyDmgBtn) {
-    event.preventDefault();
-    event.stopPropagation();
-
-    const msgEl = applyDmgBtn.closest("[data-message-id]");
-    const message = msgEl ? game.messages.get(msgEl.dataset.messageId) : null;
-
-    let amount = Number(applyDmgBtn.dataset.amount || applyDmgBtn.dataset.total || applyDmgBtn.dataset.value || 0);
-    if (!amount && message?.rolls?.length) {
-      amount = message.rolls.reduce((sum, r) => sum + (Number(r.total) || 0), 0);
-    }
-
-    const attackerActorId = message?.flags?.["mythcraft-essence-sheet"]?.attackerActorId || message?.speaker?.actor;
-    const attackerActor = attackerActorId ? game.actors?.get(attackerActorId) : null;
-    const attackerItemId = message?.flags?.["mythcraft-essence-sheet"]?.itemId;
-    const attackerWeapon = (attackerActor && attackerItemId) ? attackerActor.items.get(attackerItemId) : null;
-
-    let damageType = (applyDmgBtn.dataset.damageType || applyDmgBtn.dataset.type || "").toLowerCase().trim();
-    if (!damageType && message?.rolls?.length) {
-      damageType = (message.rolls[0]?.options?.type || message.rolls[0]?.type || message?.flags?.["mythcraft-essence-sheet"]?.damageType || attackerWeapon?.system?.damage?.[0]?.type || attackerWeapon?.system?.damageType || "damage").toLowerCase().trim();
-    }
-    if (applyDmgBtn.textContent && /soul/i.test(applyDmgBtn.textContent)) damageType = "soul";
-    if (!damageType) damageType = "damage";
-
-    const selectedTokens = canvas.tokens?.controlled || [];
-    if (selectedTokens.length === 0) {
-      ui.notifications.warn("Please select at least one token on the canvas to apply damage to.");
-      return;
-    }
-
-    for (const token of selectedTokens) {
-      const actor = token.actor;
-      if (!actor) continue;
-      if (!actor.isOwner && !game.user?.isGM) {
-        ui.notifications?.warn(`You do not have permission to modify ${actor.name}.`);
-        continue;
-      }
-      await applyActorDamage(actor, amount, {
-        type: damageType,
-        attackerActor,
-        attackerWeapon,
-        message,
-      });
     }
     return;
   }

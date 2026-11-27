@@ -33,7 +33,7 @@ import {
   NORMALIZED_CANONICAL_TALENTS,
 } from "../features/talent-canonical-map.mjs";
 import { resolveItemIcon, isDefaultIcon } from "../features/equipment-icons.mjs";
-import { syncActorTalentActiveEffects } from "../features/active-effect-engine.mjs";
+import { syncActorTalentActiveEffects, getActorActiveEffectBonuses } from "../features/active-effect-engine.mjs";
 import { getSetting, setSetting } from "../settings.mjs";
 import TalentTreeViewer from "./talent-tree-viewer.mjs";
 import {
@@ -61,6 +61,19 @@ const getAttributeValue = (actor, key) => {
   return 0;
 };
 
+const getAttributeSourceValue = (actor, key) => {
+  const normKey = key === "lck" ? "luck" : (key === "luck" ? "lck" : key);
+  const srcAttr = actor?._source?.system?.attributes;
+  if (srcAttr) {
+    const srcVal = srcAttr[key] ?? srcAttr[normKey];
+    if (srcVal !== undefined && srcVal !== null) {
+      if (typeof srcVal === "object" && "value" in srcVal) return Number(srcVal.value) || 0;
+      return Number(srcVal) || 0;
+    }
+  }
+  return getAttributeValue(actor, key);
+};
+
 export { ENDURANCE_THRESHOLDS as ENDURANCE_THRESHOLD_CHART, getEnduranceThreshold as getHpDataForEndurance };
 
 export default class LevelUpDialog extends HandlebarsApplicationMixin(ApplicationV2) {
@@ -81,7 +94,7 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
     form: {
       handler: this.#onSubmitForm,
       submitOnChange: false,
-      closeOnSubmit: true,
+      closeOnSubmit: false,
     },
     actions: {
       increaseLevel: this.#onIncreaseLevel,
@@ -120,13 +133,14 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
    * @param {object} options - Configuration options
    */
   constructor(actor, options = {}) {
+    options.id ??= `level-up-dialog-${actor.id}`;
     super(options);
     this.actor = actor;
 
     const curLvl = Math.max(0, Number(actor.system.level) || 0);
     this._currentLevel = curLvl;
     this._targetLevel = options.targetLevel ?? (curLvl === 0 ? 1 : curLvl + 1);
-    this._mode = options.mode || (curLvl === 0 ? "recalculate" : "levelUp");
+    this._mode = options.mode || ((curLvl === 0 || this._targetLevel <= curLvl) ? "recalculate" : "levelUp");
 
     this._chosenHpMethod = "set"; // "set" | "rolled"
 
@@ -180,30 +194,42 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
     const endVal = getAttributeValue(this.actor, "end") + (this._attributeChanges.end || 0);
     const activeTh = getEnduranceThreshold(endVal);
 
-    const curHpMax = Number(this.actor.system.hp?.max ?? 0);
+    const baseHpMax = Number(
+      this.actor.flags?.["mythcraft-essence-sheet"]?.maxHp ??
+      this.actor._source?.system?.hp?.max ??
+      this.actor.system.hp?.max ??
+      0
+    );
+    const aeBonuses = getActorActiveEffectBonuses(this.actor);
+    const aeHpBonus = Number(aeBonuses?.hpMaxDelta || 0);
+    const curHpMax = baseHpMax + aeHpBonus;
     const curHpVal = Number(this.actor.system.hp?.value ?? 0);
 
     const isLevelUp = tgtLvl > curLvl && curLvl > 0;
     const isInitialBuild = curLvl === 0;
     const isRecalculate = this._mode === "recalculate";
 
-    const levelsGained = Math.max(1, tgtLvl - (isRecalculate ? 0 : curLvl));
+    const levelsGained = Math.max(0, tgtLvl - curLvl);
     const levelCap = getAttributeLevelCap(tgtLvl);
 
-    // Calculate Attribute Pool
-    const totalAttrPointsGained = isLevelUp ? levelsGained : 0;
+    // Check if any Lineage Milestones are crossed in (curLvl, tgtLvl] (5, 10, 15, 20, 25, 29)
+    const crossedLineageMilestones = [5, 10, 15, 20, 25, 29].filter(m => m > curLvl && m <= tgtLvl);
+    const isLineageMilestone = crossedLineageMilestones.length > 0;
+
+    // Calculate Attribute Pool (+1 per level gained, plus +1 per Sanity milestone when Sanity is enabled)
+    const sanityMilestoneBonus = (isLevelUp && Boolean(getSetting("enableSanity", false)))
+      ? crossedLineageMilestones.length
+      : 0;
+    const totalAttrPointsGained = isLevelUp ? (levelsGained + sanityMilestoneBonus) : 0;
     let attrPointsSpent = 0;
     for (const val of Object.values(this._attributeChanges)) {
       attrPointsSpent += val;
     }
     const attrPointsRemaining = totalAttrPointsGained - attrPointsSpent;
 
-    // Check if target level has a Lineage Milestone (5, 10, 15, 20, 25, 29)
-    const isLineageMilestone = [5, 10, 15, 20, 25, 29].includes(tgtLvl);
-
     // Calculate Set HP values
     const fullSetHpTotal = calculateSetHpTotal(tgtLvl, endVal);
-    const incrementalSetHpGain = calculateLevelUpSetHpGain(curLvl, tgtLvl, endVal);
+    const incrementalSetHpGain = levelsGained > 0 ? calculateLevelUpSetHpGain(curLvl, tgtLvl, endVal) : 0;
 
     const thresholdList = ENDURANCE_THRESHOLDS.map(th => ({
       ...th,
@@ -212,9 +238,11 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
 
     let diceFormula = "";
     if (activeTh.die) {
-      diceFormula = isRecalculate || isInitialBuild
-        ? `${tgtLvl}${activeTh.die}`
-        : `${levelsGained}${activeTh.die}`;
+      if (isRecalculate || isInitialBuild) {
+        diceFormula = `${tgtLvl}${activeTh.die}`;
+      } else if (levelsGained > 0) {
+        diceFormula = `${levelsGained}${activeTh.die}`;
+      }
     }
 
     let previewMaxHp = "";
@@ -222,16 +250,22 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
 
     if (this._chosenHpMethod === "set" || !activeTh.die) {
       if (isRecalculate || isInitialBuild) {
-        previewMaxHp = `${fullSetHpTotal}`;
-        previewGainText = `10 + ${tgtLvl} (Level) + (${tgtLvl} × ${activeTh.setHp} Set HP) = ${fullSetHpTotal} HP`;
+        previewMaxHp = `${fullSetHpTotal + aeHpBonus}`;
+        previewGainText = `10 + ${tgtLvl} (Level) + (${tgtLvl} × ${activeTh.setHp} Set HP)${aeHpBonus ? ` + ${aeHpBonus} (AE)` : ""} = ${fullSetHpTotal + aeHpBonus} HP`;
+      } else if (levelsGained === 0) {
+        previewMaxHp = `${curHpMax}`;
+        previewGainText = "No level gain (0 HP added)";
       } else {
         previewMaxHp = `${curHpMax + incrementalSetHpGain}`;
         previewGainText = `+${incrementalSetHpGain} HP (${levelsGained} level + ${levelsGained * activeTh.setHp} Set HP)`;
       }
     } else {
       if (isRecalculate || isInitialBuild) {
-        previewMaxHp = `10 + ${tgtLvl} + [${diceFormula}]`;
+        previewMaxHp = `10 + ${tgtLvl}${aeHpBonus ? ` + ${aeHpBonus}` : ""} + [${diceFormula}]`;
         previewGainText = `Will roll ${diceFormula} in chat (+10 base + ${tgtLvl} level) upon applying`;
+      } else if (levelsGained === 0) {
+        previewMaxHp = `${curHpMax}`;
+        previewGainText = "No level gain (0 HP added)";
       } else {
         previewMaxHp = `${curHpMax} + [${diceFormula} + ${levelsGained}]`;
         previewGainText = `Will roll ${diceFormula} in chat (+${levelsGained} level) upon applying`;
@@ -369,8 +403,14 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
       }
     }
 
+    // Build previewed attributes for prerequisite checks & talent tree building
+    const previewAttributes = {};
+    for (const attr of attributesList) {
+      previewAttributes[attr.key] = attr.preview;
+    }
+
     // Embedded Live Talent Build Hierarchy preparation
-    const { rootTrees, characterNebulaTracks, focusedNebulaTrack, totalTreesCount, startedTreesCount } = await this.#prepareTalentHierarchy(tgtLvl);
+    const { rootTrees, characterNebulaTracks, focusedNebulaTrack, totalTreesCount, startedTreesCount } = await this.#prepareTalentHierarchy(tgtLvl, previewAttributes);
 
     return {
       actor: this.actor,
@@ -419,9 +459,9 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
 
   /**
    * Builds and filters the character's live Talent Tree hierarchy for the embedded right-hand canvas.
-   * Caches built trees by targetLevel so expanding tracks, switching tabs, or adjusting HP/skills is instantaneous (<1ms).
+   * Caches built trees by targetLevel and previewed attribute signature so expanding tracks, switching tabs, or adjusting HP/skills is instantaneous (<1ms).
    */
-  async #prepareTalentHierarchy(targetLevel) {
+  async #prepareTalentHierarchy(targetLevel, previewAttributes = null) {
     if (!this._actorTalents) {
       const actorItems = this.actor.items.filter(i => !isDisallowedTalentItem(i));
       const customConfig = globalThis.game?.settings?.get("mythcraft-essence-sheet", "customTalentCompendiums") || [];
@@ -488,9 +528,18 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
       this._allCompendiumTalents = allTalents;
     }
 
-    // Only rebuild talent trees when targetLevel actually changes!
-    if (!this._builtTrees || this._builtTreesLevel !== targetLevel) {
-      const builtTrees = buildTalentTrees(this._allCompendiumTalents, this._actorTalents, { effectiveLevel: targetLevel });
+    // Only rebuild talent trees when targetLevel or previewed attributes actually change!
+    const effectiveAttrs = previewAttributes || Object.fromEntries(
+      Object.keys(this._attributeChanges).map(k => [k, getAttributeValue(this.actor, k) + (this._attributeChanges[k] || 0)])
+    );
+    const attrSig = Object.entries(effectiveAttrs).map(([k, v]) => `${k}:${v}`).join(",");
+    const cacheKey = `${targetLevel}|${attrSig}`;
+
+    if (!this._builtTrees || this._builtTreesCacheKey !== cacheKey) {
+      const builtTrees = buildTalentTrees(this._allCompendiumTalents, this._actorTalents, {
+        effectiveLevel: targetLevel,
+        attributes: effectiveAttrs,
+      });
       for (const tree of builtTrees) {
         tree.isStarted = tree.nodes.some(n => n.isOwned);
         tree.ownedCount = tree.nodes.filter(n => n.isOwned).length;
@@ -501,7 +550,7 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
         }
       }
       this._builtTrees = builtTrees;
-      this._builtTreesLevel = targetLevel;
+      this._builtTreesCacheKey = cacheKey;
     }
 
     const builtTrees = this._builtTrees;
@@ -639,6 +688,19 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
       }
     }
 
+    // Bind change listener on target level input (ApplicationV2 data-action only listens for clicks)
+    const targetLevelInput = this.element?.querySelector(".target-level-input");
+    if (targetLevelInput && !targetLevelInput.dataset.essenceBound) {
+      targetLevelInput.dataset.essenceBound = "true";
+      targetLevelInput.addEventListener("change", (e) => {
+        const val = parseInt(e.target.value, 10);
+        if (!isNaN(val) && val >= 1 && val <= 30) {
+          this._targetLevel = val;
+          this.render();
+        }
+      });
+    }
+
     // Instant client-side search filter for embedded Talent Build Hierarchy
     const searchInput = this.element?.querySelector("input.lud-tree-search-input");
     if (searchInput) {
@@ -773,7 +835,7 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
         this.render();
       },
     });
-    viewer.render(true);
+    viewer.render({ force: true });
   }
 
   static #onClearSelectedTalent(event, target) {
@@ -931,7 +993,7 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
     for (const tree of (this._builtTrees || [])) {
       const node = tree.nodes.find(n => n.id === id);
       if (node?.item?.sheet) {
-        node.item.sheet.render(true);
+        node.item.sheet.render({ force: true });
         return;
       }
     }
@@ -1002,21 +1064,68 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
     const curLvl = this._currentLevel;
     const isRecalculate = this._mode === "recalculate";
     const isLevelUp = tgtLvl > curLvl && curLvl > 0;
-    const levelsGained = Math.max(1, tgtLvl - (isRecalculate ? 0 : curLvl));
+    const levelsGained = Math.max(0, tgtLvl - curLvl);
+    const crossedLineageMilestones = [5, 10, 15, 20, 25, 29].filter(m => m > curLvl && m <= tgtLvl);
+    const isLineageMilestone = isLevelUp && crossedLineageMilestones.length > 0;
+    const sanityMilestoneBonus = (isLevelUp && Boolean(getSetting("enableSanity", false)))
+      ? crossedLineageMilestones.length
+      : 0;
+    const totalAttrPointsGained = isLevelUp ? (levelsGained + sanityMilestoneBonus) : 0;
+
+    // ── 1. Validate ALL inputs BEFORE rolling dice or mutating actor ─────────
+    const totalNetMod = Object.values(this._attributeChanges).reduce((sum, value) => sum + value, 0);
+    if (isLevelUp && totalAttrPointsGained > 0 && totalNetMod > totalAttrPointsGained) {
+      ui.notifications.warn(`Spend no more than ${totalAttrPointsGained} attribute point${totalAttrPointsGained === 1 ? "" : "s"}.`);
+      return;
+    }
+
+    // Validate no attribute went below -5
+    for (const [key, mod] of Object.entries(this._attributeChanges)) {
+      const base = getAttributeValue(this.actor, key);
+      if (base + mod < -5) {
+        ui.notifications.warn(`${key.toUpperCase()} cannot go below -5.`);
+        return;
+      }
+    }
+
+    // Validate extra Magic Entry talents
+    const parsedSelectedTalent = this._selectedTalent ? parseTalentData(this._selectedTalent) : null;
+    if (parsedSelectedTalent?.isMagicEntry && parsedSelectedTalent.extraStackTalents > 0) {
+      if (this._selectedExtraTalentIds.length < parsedSelectedTalent.extraStackTalents) {
+        const stackLabel = (parsedSelectedTalent.magicStackTag || "magic").toUpperCase();
+        ui.notifications.warn(`Please select ${parsedSelectedTalent.extraStackTalents} additional talents from the ${stackLabel} stack before applying advancement (${this._selectedExtraTalentIds.length}/${parsedSelectedTalent.extraStackTalents} selected).`);
+        return;
+      }
+    }
+
+    // Soft warning if leveling up without a talent selected
+    if (isLevelUp && !this._selectedTalent) {
+      ui.notifications.warn("No talent was selected for this level-up. You can choose one later from the Talent Trees.");
+    }
+
+    // ── 2. Calculate HP progression from base Max HP (without AE double-counting)
     const endVal = getAttributeValue(this.actor, "end") + (this._attributeChanges.end || 0);
     const activeTh = getEnduranceThreshold(endVal);
 
-    let newMaxHp = Number(this.actor.system.hp?.max ?? 0);
+    const baseHpMax = Number(
+      this.actor.flags?.["mythcraft-essence-sheet"]?.maxHp ??
+      this.actor._source?.system?.hp?.max ??
+      this.actor.system.hp?.max ??
+      0
+    );
+    let newMaxHp = baseHpMax;
     let hpGainDesc = "";
 
     if (this._chosenHpMethod === "set" || !activeTh.die) {
       if (isRecalculate || curLvl === 0) {
         newMaxHp = calculateSetHpTotal(tgtLvl, endVal);
         hpGainDesc = `Set HP Recalculated to <strong>${newMaxHp}</strong>`;
-      } else {
+      } else if (levelsGained > 0) {
         const gain = calculateLevelUpSetHpGain(curLvl, tgtLvl, endVal);
         newMaxHp += gain;
         hpGainDesc = `+<strong>${gain}</strong> Set HP gained`;
+      } else {
+        hpGainDesc = "No HP change (0 levels gained)";
       }
     } else {
       let rollFormula = "";
@@ -1030,7 +1139,7 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
           flavor: `Hit Points Full Recalculation (Level ${tgtLvl}) — ${this.actor.name}`,
           speaker: ChatMessage.getSpeaker({ actor: this.actor }),
         });
-      } else {
+      } else if (levelsGained > 0) {
         rollFormula = `${levelsGained}${activeTh.die} + ${levelsGained}`;
         const r = new Roll(rollFormula);
         await r.evaluate();
@@ -1040,50 +1149,34 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
           flavor: `Level Up Hit Points Roll (+${levelsGained} level(s)) — ${this.actor.name}`,
           speaker: ChatMessage.getSpeaker({ actor: this.actor }),
         });
+      } else {
+        hpGainDesc = "No HP change (0 levels gained)";
       }
     }
 
-    const curHpMax = Number(this.actor.system.hp?.max ?? 0);
     const curHpVal = Number(this.actor.system.hp?.value ?? 0);
+    const aeHpBonus = Number(getActorActiveEffectBonuses(this.actor)?.hpMaxDelta || 0);
     const finalMaxHp = Math.max(1, newMaxHp);
-    const hpGain = Math.max(0, finalMaxHp - curHpMax);
-    const finalCurrentHp = Math.min(curHpVal + hpGain, finalMaxHp);
+    const effectiveMaxHp = Math.max(1, finalMaxHp + aeHpBonus);
+    const hpGain = Math.max(0, finalMaxHp - baseHpMax);
+    const finalCurrentHp = Math.min(curHpVal + hpGain, effectiveMaxHp);
     const updates = {
       "system.level": tgtLvl,
       "system.hp.max": finalMaxHp,
+      "flags.mythcraft-essence-sheet.maxHp": finalMaxHp,
       "system.hp.value": finalCurrentHp,
     };
 
-    const totalNetMod = Object.values(this._attributeChanges).reduce((sum, value) => sum + value, 0);
-    if (levelsGained > 0 && totalNetMod > levelsGained) {
-      ui.notifications.warn(`Spend no more than ${levelsGained} attribute point${levelsGained === 1 ? "" : "s"}.`);
-      return;
-    }
-
-    // Validate no attribute went below -5
-    for (const [key, mod] of Object.entries(this._attributeChanges)) {
-      const base = getAttributeValue(this.actor, key);
-      if (base + mod < -5) {
-        ui.notifications.warn(`${key.toUpperCase()} cannot go below -5.`);
-        return;
-      }
-    }
-
-    // Soft warning if leveling up without a talent selected
-    if (isLevelUp && !this._selectedTalent) {
-      ui.notifications.warn("No talent was selected for this level-up. You can choose one later from the Talent Trees.");
-    }
-
-    // Apply attribute advancements (including negative reallocation moves)
+    // Apply attribute advancements against _source base values (including negative reallocation moves)
     for (const [key, mod] of Object.entries(this._attributeChanges)) {
       if (mod !== 0) {
-        const base = getAttributeValue(this.actor, key);
-        const finalVal = base + mod;
+        const sourceBase = getAttributeSourceValue(this.actor, key);
+        const finalVal = sourceBase + mod;
         if (key === "luck" || key === "lck") {
           updates["system.attributes.luck"] = finalVal;
           updates["system.attributes.lck"] = finalVal;
         } else {
-          const currentAttribute = this.actor.system.attributes?.[key];
+          const currentAttribute = this.actor._source?.system?.attributes?.[key] ?? this.actor.system.attributes?.[key];
           const path = currentAttribute && typeof currentAttribute === "object" && "value" in currentAttribute
             ? `system.attributes.${key}.value`
             : `system.attributes.${key}`;
@@ -1092,36 +1185,53 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
       }
     }
 
-    // Coordination (COR) AP progression: increase current AP if max AP increases
+    // Coordination (COR) AP progression: update AP whenever COR changes
     const oldCor = getAttributeValue(this.actor, "cor");
     const corMod = this._attributeChanges.cor || 0;
-    if (corMod > 0) {
+    if (corMod !== 0) {
       const oldApMax = calculateApMax(oldCor, this.actor.system?.ap?.override);
       const newApMax = calculateApMax(oldCor + corMod, this.actor.system?.ap?.override);
-      if (newApMax > oldApMax) {
-        const apGain = newApMax - oldApMax;
+      if (newApMax !== oldApMax) {
+        const apDelta = newApMax - oldApMax;
         const curApVal = Number(this.actor.system?.ap?.value ?? 0);
-        updates["system.ap.value"] = Math.min(newApMax, curApVal + apGain);
+        updates["system.ap.value"] = Math.max(0, Math.min(newApMax, curApVal + (apDelta > 0 ? apDelta : 0)));
         updates["system.ap.max"] = newApMax;
       }
     }
 
-    // Apply selected talent and extra talents
-    if (this._selectedTalent) {
-      const parsed = parseTalentData(this._selectedTalent);
-      if (parsed?.isMagicEntry && parsed.extraStackTalents > 0) {
-        if (this._selectedExtraTalentIds.length < parsed.extraStackTalents) {
-          const stackLabel = (parsed.magicStackTag || "magic").toUpperCase();
-          ui.notifications.warn(`Please select ${parsed.extraStackTalents} additional talents from the ${stackLabel} stack before applying advancement (${this._selectedExtraTalentIds.length}/${parsed.extraStackTalents} selected).`);
-          return;
-        }
-      }
+    // ── 3. Update actor BEFORE creating embedded items so createItem hooks see updated level/attributes
+    await this.actor.update(updates);
 
+    // Increment Profession Rank & Tenure if checked
+    if (this._increaseProfessionRank) {
+      const profItem = this.actor.items.find(i => i.type === "profession");
+      if (profItem) {
+        const curRank = Number(profItem.system?.rank ?? profItem.flags?.["mythcraft-essence-sheet"]?.rank ?? 1) || 1;
+        const curTenure = Number(profItem.system?.tenure ?? profItem.flags?.["mythcraft-essence-sheet"]?.tenure ?? 0) || 0;
+        const profUpdates = {
+          "flags.mythcraft-essence-sheet.rank": curRank + 1,
+          "flags.mythcraft-essence-sheet.tenure": curTenure + 1,
+        };
+        if (profItem.system && "rank" in profItem.system) {
+          profUpdates["system.rank"] = curRank + 1;
+        }
+        if (profItem.system && "tenure" in profItem.system) {
+          profUpdates["system.tenure"] = curTenure + 1;
+        }
+        await profItem.update(profUpdates);
+      }
+    }
+
+    // ── 4. Create selected talent, granted talents, extra magic talents, and lineage milestone feature
+    let createdTalentItems = [];
+    let createdAnyItems = false;
+
+    if (this._selectedTalent) {
       const itemsToCreate = [this._selectedTalent.toObject()];
-      for (const grant of parsed?.grantedTalents || []) {
+      for (const grant of parsedSelectedTalent?.grantedTalents || []) {
         if (grant.type === "grant_talent" && grant.talentName) {
           const gClean = String(grant.talentName).toLowerCase().trim();
-          const grantedDoc = (this._cachedAllTalents || this._cachedMagicTalents || []).find(t => String(t.name || "").toLowerCase().trim() === gClean);
+          const grantedDoc = (this._allCompendiumTalents || this._cachedMagicTalents || []).find(t => String(t.name || "").toLowerCase().trim() === gClean);
           if (grantedDoc?.toObject) itemsToCreate.push(grantedDoc.toObject());
         }
       }
@@ -1134,26 +1244,11 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
           it.img = resolveItemIcon(it, it.img, it.type || "talent");
         }
       }
-      await this.actor.createEmbeddedDocuments("Item", itemsToCreate);
-      await syncActorTalentActiveEffects(this.actor, { notify: false });
-
-      // Apply Magic Entry benefits if applicable
-      if (parsed?.isMagicEntry) {
-        const spAmount = parsed.spBonus || 10;
-        const currentSpMax = Number(this.actor.system?.sp?.max) || 0;
-        const currentSpVal = Number(this.actor.system?.sp?.value) || 0;
-        updates["system.sp.max"] = currentSpMax + spAmount;
-        updates["system.sp.value"] = currentSpVal + spAmount;
-
-        const stackTag = (parsed.magicStackTag || "").toLowerCase().replace(/\s*magic\s*$/i, "").trim();
-        if (stackTag && !this.actor.system?.powerLevel?.[stackTag]) {
-          updates[`system.powerLevel.${stackTag}`] = parsed.magicPowerBonus || 1;
-        }
-      }
+      createdTalentItems = await this.actor.createEmbeddedDocuments("Item", itemsToCreate);
+      createdAnyItems = true;
     }
 
     // Apply selected lineage milestone feature (Levels 5, 10, 15, 20, 25, 29)
-    const isLineageMilestone = isLevelUp && [5, 10, 15, 20, 25, 29].includes(tgtLvl);
     if (isLineageMilestone) {
       if (this._selectedMilestoneFeatureId) {
         const milestoneDoc = (this._cachedLineageDocs || []).find(d => (d.id || d._id) === this._selectedMilestoneFeatureId);
@@ -1163,9 +1258,49 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
             itemObj.img = resolveItemIcon(itemObj, itemObj.img, "feature");
           }
           await this.actor.createEmbeddedDocuments("Item", [itemObj]);
+          createdAnyItems = true;
         }
       } else {
         ui.notifications.warn("No lineage milestone feature was selected for this level-up. You can choose one later from compendiums.");
+      }
+    }
+
+    // Sync canonical talent Active Effects once after all embedded items are created
+    if (createdAnyItems) {
+      await syncActorTalentActiveEffects(this.actor, { notify: false });
+    }
+
+    // Apply Magic Entry benefits without double-counting when canonical AEs already grant SP / Power Level
+    if (this._selectedTalent && parsedSelectedTalent?.isMagicEntry) {
+      const talentAutomationEnabled = Boolean(getSetting("talentAutomation", false));
+      const createdEntryItem = createdTalentItems?.[0]
+        ? (this.actor.items.get(createdTalentItems[0].id) || createdTalentItems[0])
+        : null;
+      const entryEffects = Array.from(createdEntryItem?.effects || []);
+      const aeHandlesSpMax = talentAutomationEnabled && entryEffects.some(e =>
+        !e.disabled && (e.changes || []).some(c => c.key === "system.sp.max")
+      );
+      const aeHandlesPowerLevel = talentAutomationEnabled && entryEffects.some(e =>
+        !e.disabled && (e.changes || []).some(c => typeof c.key === "string" && c.key.startsWith("system.powerLevel."))
+      );
+
+      const magicUpdates = {};
+      const spAmount = parsedSelectedTalent.spBonus || 10;
+      const currentSpVal = Number(this.actor.system?.sp?.value) || 0;
+      magicUpdates["system.sp.value"] = currentSpVal + spAmount;
+
+      if (!aeHandlesSpMax) {
+        const currentSpMax = Number(this.actor._source?.system?.sp?.max ?? this.actor.system?.sp?.max) || 0;
+        magicUpdates["system.sp.max"] = currentSpMax + spAmount;
+      }
+
+      const stackTag = (parsedSelectedTalent.magicStackTag || "").toLowerCase().replace(/\s*magic\s*$/i, "").trim();
+      if (!aeHandlesPowerLevel && stackTag && !this.actor.system?.powerLevel?.[stackTag]) {
+        magicUpdates[`system.powerLevel.${stackTag}`] = parsedSelectedTalent.magicPowerBonus || 1;
+      }
+
+      if (Object.keys(magicUpdates).length > 0) {
+        await this.actor.update(magicUpdates);
       }
     }
 
@@ -1176,8 +1311,7 @@ export default class LevelUpDialog extends HandlebarsApplicationMixin(Applicatio
       `Advanced to Level ${tgtLvl}${this._selectedTalent ? ` • ${this._selectedTalent.name}` : ""}`
     );
 
-    await this.actor.update(updates);
-
     ui.notifications.info(`${this.actor.name} advanced to Level ${tgtLvl}! (${hpGainDesc})`);
+    await this.close();
   }
 }

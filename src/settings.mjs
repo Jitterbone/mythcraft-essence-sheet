@@ -416,8 +416,8 @@ export function registerSettings() {
           }
         }
       }
-      for (const app of Object.values(ui.windows || {})) {
-        if (app.actor) app.render(false);
+      for (const app of foundry.applications?.instances?.values?.() || []) {
+        if (app.actor) app.render();
       }
     },
   });
@@ -557,8 +557,8 @@ export function registerSettings() {
     default: "raw",
     requiresReload: true,
     onChange: () => {
-      for (const app of Object.values(ui.windows || {})) {
-        if (app.actor) app.render(false);
+      for (const app of foundry.applications?.instances?.values?.() || []) {
+        if (app.actor) app.render();
       }
     },
   });
@@ -572,8 +572,8 @@ export function registerSettings() {
     default: false,
     requiresReload: true,
     onChange: () => {
-      for (const app of Object.values(ui.windows || {})) {
-        if (app.actor) app.render(false);
+      for (const app of foundry.applications?.instances?.values?.() || []) {
+        if (app.actor) app.render();
       }
     },
   });
@@ -587,8 +587,8 @@ export function registerSettings() {
     default: false,
     requiresReload: true,
     onChange: () => {
-      for (const app of Object.values(ui.windows || {})) {
-        if (app.actor) app.render(false);
+      for (const app of foundry.applications?.instances?.values?.() || []) {
+        if (app.actor) app.render();
       }
     },
   });
@@ -613,7 +613,9 @@ export function registerSettings() {
     }
 
     // 1. QUALITY OF LIFE Header
-    const targetQoLEl = root.querySelector('[data-key="mythcraft-essence-sheet.currencyConfigMenu"]') ||
+    const targetQoLEl = root.querySelector('[data-key="mythcraft-essence-sheet.whatsNewMenu"]') ||
+                        root.querySelector('[data-key="mythcraft-essence-sheet.tagsManagementMenu"]') ||
+                        root.querySelector('[data-key="mythcraft-essence-sheet.currencyConfigMenu"]') ||
                         root.querySelector('[data-setting-id="mythcraft-essence-sheet.enableResourceAnimations"]') ||
                         root.querySelector('[name="mythcraft-essence-sheet.enableResourceAnimations"]');
     const targetQoL = targetQoLEl?.closest('.form-group') || targetQoLEl?.closest('.setting') || targetQoLEl;

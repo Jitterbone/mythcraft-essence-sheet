@@ -106,7 +106,7 @@ export const BACKGROUND_CANON_DATA = {
     },
     skillCategories: [
       {
-        category: "Athletics",
+        category: "Athleticism",
         skills: [
           { name: "Applied Force", key: "applied force", hasStar: false },
           { name: "Athletics", key: "athletics", hasStar: false },
@@ -1058,9 +1058,9 @@ export async function loadPacksDocuments(packs, filter = {}) {
  * @returns {number}
  */
 export function parseAttributeBonusPoints(itemOrText) {
-  const text = typeof itemOrText === "string" 
-    ? itemOrText 
-    : String(itemOrText?.system?.description?.value ?? itemOrText?.system?.description ?? "");
+  const text = typeof itemOrText === "string"
+    ? itemOrText.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+    : descriptionText(itemOrText);
 
   const match = text.match(/gain\s*\+?(\d+)\s*(?:additional\s*)?attribute\s*points?/i);
   return match ? parseInt(match[1], 10) : 0;
@@ -1177,15 +1177,16 @@ export function parseFeatureSkillData(itemOrText) {
     }
   }
 
-  // If no explicit skill list was found, build skillCategories from matched tags (e.g. "crafting", "athleticism or stamina")
-  if (points > 0 && skillCategories.length === 0 && tags.length > 0) {
+  // If no explicit skill list was found, build skillCategories from matched tags (or all categories if unrestricted)
+  if (points > 0 && skillCategories.length === 0) {
     const starSkills = new Set([
       "alchemy", "brewing", "calligraphy", "carpentry", "cartography",
       "cobbling", "cooking", "glassblowing", "jeweling", "leatherworking",
       "masonry", "painting", "pottery", "smithing", "weaving", "woodcarving",
       "disguising", "forging", "lockpicking", "instrument", "vehicles", "vehicles [land]", "vehicles [water]", "medicine", "navigating"
     ]);
-    for (const t of tags) {
+    const targetTags = tags.length > 0 ? tags : Object.keys(MYTHCRAFT_SKILL_CATEGORIES);
+    for (const t of targetTags) {
       const catList = MYTHCRAFT_SKILL_CATEGORIES[t];
       if (!catList) continue;
       const catName = t.charAt(0).toUpperCase() + t.slice(1);
@@ -1210,6 +1211,7 @@ export function parseFeatureSkillData(itemOrText) {
       fixedSkills.push({
         name: cand.split(" ").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" "),
         value: val,
+        source: featureName,
       });
     }
   }
@@ -1231,34 +1233,43 @@ export function parseFeatureSkillPointBonus(itemOrText) {
  * Parses all sources of bonus attribute points from a lineage and its starting/chosen features.
  * @param {Item} [lineage]
  * @param {Array<Item>} [startingFeatures=[]]
- * @param {Item} [uniqueFeature=null]
+ * @param {Item|Array<Item>} [uniqueFeatures=null]
  * @returns {{ total: number, sources: Array<{ name: string, points: number }> }}
  */
-export function parseLineageAttributeBonusSources(lineage = null, startingFeatures = [], uniqueFeature = null) {
+export function parseLineageAttributeBonusSources(lineage = null, startingFeatures = [], uniqueFeatures = null) {
   const sources = [];
   let total = 0;
 
-  if (lineage) {
-    const pts = parseAttributeBonusPoints(lineage);
-    if (pts > 0) {
-      sources.push({ name: lineage.name, points: pts });
-      total += pts;
-    }
-  }
-
-  for (const feature of startingFeatures) {
+  let startingBonusTotal = 0;
+  for (const feature of (Array.isArray(startingFeatures) ? startingFeatures : [])) {
     if (!feature) continue;
     const pts = parseAttributeBonusPoints(feature);
     if (pts > 0) {
       sources.push({ name: feature.name, points: pts });
       total += pts;
+      startingBonusTotal += pts;
     }
   }
 
-  if (uniqueFeature) {
-    const pts = parseAttributeBonusPoints(uniqueFeature);
+  // Avoid double-counting if lineage description repeats a starting feature bonus
+  if (lineage && startingBonusTotal === 0) {
+    const pts = parseAttributeBonusPoints(lineage);
     if (pts > 0) {
-      sources.push({ name: uniqueFeature.name, points: pts });
+      sources.unshift({ name: lineage.name, points: pts });
+      total += pts;
+    }
+  }
+
+  const uniqueList = Array.isArray(uniqueFeatures) ? uniqueFeatures : (uniqueFeatures ? [uniqueFeatures] : []);
+  const seenUniqueKeys = new Set();
+  for (const uf of uniqueList) {
+    if (!uf) continue;
+    const key = String(uf.id || uf._id || uf.name || "").toLowerCase();
+    if (key && seenUniqueKeys.has(key)) continue;
+    if (key) seenUniqueKeys.add(key);
+    const pts = parseAttributeBonusPoints(uf);
+    if (pts > 0) {
+      sources.push({ name: uf.name, points: pts });
       total += pts;
     }
   }
@@ -1352,13 +1363,42 @@ export function parseBackgroundData(item) {
   let encouragedProfessionsLib = canon?.encouragedProfessions || null;
 
   if (!canon) {
-    const spMatch = desc.match(/gain\s*\+?(\d+)\s*skill\s*points?/i);
-    if (spMatch) skillPoints = parseInt(spMatch[1], 10);
+    // Prefer native BackgroundModel fields when present
+    const nativeSp = typeof item?.system?.skillPoints === "object"
+      ? (item.system.skillPoints?.value ?? item.system.skillPoints?.total)
+      : item?.system?.skillPoints;
+    if (Number.isFinite(Number(nativeSp)) && Number(nativeSp) > 0) {
+      skillPoints = Number(nativeSp);
+    } else {
+      const spMatch = desc.match(/gain\s*\+?(\d+)\s*skill\s*points?/i);
+      if (spMatch) skillPoints = parseInt(spMatch[1], 10);
+    }
 
     const capMatch = desc.match(/put\s*up\s*to\s*\+?(\d+)\s*points?\s*into\s*any\s*individual\s*skill/i);
     if (capMatch) perSkillCap = parseInt(capMatch[1], 10);
 
-    const skillSectionMatch = desc.match(/(?:following\s*skills[:\.]?)([\s\S]*?)(?:Gain\s*\d|If\s*you\s*take|Professions\s*with|Tenure|Starting\s*Wealth|$)/i);
+    const nativeSkills = item?.system?.skills;
+    if (nativeSkills && skillCategories.length === 0) {
+      const rawSkillEntries = Array.isArray(nativeSkills)
+        ? nativeSkills
+        : (nativeSkills instanceof Set
+          ? Array.from(nativeSkills)
+          : (typeof nativeSkills === "object" ? Object.values(nativeSkills).flat() : []));
+      const parsedNative = rawSkillEntries.map(s => {
+        const rawName = String(typeof s === "object" ? (s?.name || s?.label || s?.key || "") : s).trim();
+        const hasStar = rawName.includes("*");
+        const name = rawName.replace(/\*/g, "").trim();
+        return { name, key: name.toLowerCase(), hasStar };
+      }).filter(s => Boolean(s.name));
+      if (parsedNative.length > 0) {
+        skillCategories.push({ category: "Eligible Skills", skills: parsedNative });
+        eligibleSkills.push(...parsedNative.map(s => s.key));
+      }
+    }
+
+    const skillSectionMatch = skillCategories.length === 0
+      ? desc.match(/(?:following\s*skills[:\.]?)([\s\S]*?)(?:Gain\s*\d|If\s*you\s*take|Professions\s*with|Tenure|Starting\s*Wealth|$)/i)
+      : null;
     if (skillSectionMatch) {
       const lines = skillSectionMatch[1].split(/[\n\r]+/);
       for (const line of lines) {
@@ -1422,15 +1462,19 @@ export function parseBackgroundData(item) {
       }
     }
 
-    // Bonus extraction
+    // Bonus extraction scoped to profession-synergy clause
     if (!encouragedBonusValue || !encouragedBonusSkill) {
-      const bonusMatch = clean.match(/(?:gain|receive)\s*(?:\+)?(\d+)\s*(?:points?\s*(?:in|to)?|to|in)?\s*([a-zA-Z\s]+?)(?:\s*skill|\s*\(|\.|\n|$)/i)
-        || clean.match(/\+(\d+)\s*([a-zA-Z\s]+?)(?:\s*skill|\.|\n|$)/i);
+      const profClauseMatch = clean.match(/(?:if\s+you\s+take[^.\n]*profession[^.\n]*|professions?\s+with\s+the[^.\n]*|taking\s+a\s+profession[^.\n]*)/i);
+      const bonusScope = profClauseMatch ? profClauseMatch[0] : "";
+      const bonusMatch = bonusScope
+        ? (bonusScope.match(/(?:gain|receive)\s*(?:\+)?(\d+)\s*(?:points?\s*(?:in|to)?|to|in)?\s*([a-zA-Z\s]+?)(?:\s*skill|\s*\(|\.|\n|$)/i)
+          || bonusScope.match(/\+(\d+)\s*([a-zA-Z\s]+?)(?:\s*skill|\.|\n|$)/i))
+        : null;
 
       if (bonusMatch) {
         const candidateVal = parseInt(bonusMatch[1], 10);
         const candidateSkill = bonusMatch[2].replace(/attribute|point|wealth|sc|silver/gi, "").trim();
-        const isGenericPoints = /^(?:skill|attribute|bonus)?\s*s?\s*(?:that|you|to|of)?/i.test(candidateSkill) || !candidateSkill;
+        const isGenericPoints = /^(?:skill|attribute|bonus)?\s*s?\s*(?:that|you|to|of)?$/i.test(candidateSkill) || !candidateSkill;
         if (candidateVal > 0 && candidateSkill && candidateSkill.length < 35 && !isGenericPoints) {
           if (!encouragedBonusValue) encouragedBonusValue = candidateVal;
           if (!encouragedBonusSkill) encouragedBonusSkill = candidateSkill;
@@ -1442,10 +1486,11 @@ export function parseBackgroundData(item) {
       encouragedBonusValue = 2;
     }
     if (!encouragedBonusSkill && (encouragedTag || rawDesc.includes("@UUID") || clean.toLowerCase().includes("profession"))) {
-      const knownSkills = ["Religion", "Medicine", "Insight", "Investigation", "Persuasion", "Deception", "History", "Arcana", "Athletics", "Stealth", "Perception", "Awareness", "Survival", "Forced March", "Intimidation", "Streetwise", "Performance", "Crafting"];
-      for (const sk of knownSkills) {
-        if (clean.toLowerCase().includes(sk.toLowerCase())) {
-          encouragedBonusSkill = sk;
+      const profClause = clean.match(/(?:if\s+you\s+take[^.\n]*profession[^.\n]*|professions?\s+with\s+the[^.\n]*)/i)?.[0] || clean;
+      const profClauseLower = profClause.toLowerCase();
+      for (const sk of MYTHCRAFT_SKILLS) {
+        if (profClauseLower.includes(sk)) {
+          encouragedBonusSkill = sk.split(" ").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
           break;
         }
       }
@@ -1476,13 +1521,65 @@ export function parseBackgroundData(item) {
     }
   }
 
-  // Starting Wealth
+  // Starting Wealth (prefer native BackgroundModel system.wealth for non-canon backgrounds)
   let wealthFormula = canon?.startingWealth?.formula || "5d20*2";
   let wealthAverage = canon?.startingWealth?.average || 104;
+  let hasNativeWealth = false;
+  if (!canon && item?.system?.wealth !== undefined && item?.system?.wealth !== null) {
+    const w = item.system.wealth;
+    if (typeof w === "object") {
+      if (w.formula) {
+        wealthFormula = String(w.formula).trim();
+        hasNativeWealth = true;
+      }
+      if (Number.isFinite(Number(w.average ?? w.value)) && Number(w.average ?? w.value) > 0) {
+        wealthAverage = Number(w.average ?? w.value);
+        hasNativeWealth = true;
+      }
+    } else if (typeof w === "number" && Number.isFinite(w) && w > 0) {
+      wealthAverage = w;
+      wealthFormula = String(w);
+      hasNativeWealth = true;
+    } else if (typeof w === "string" && w.trim()) {
+      wealthFormula = w.trim();
+      hasNativeWealth = true;
+    }
+  }
   const wealthMatch = desc.match(/gain\s*(?:\[\[\s*\/r\s*)?([0-9d\*\+\-\s]+?)(?:\]\]\s*)?\s*sc\s*\(or\s*take\s*the\s*average[,\s]*(\d+)\s*sc\)/i);
-  if (wealthMatch) {
+  if (wealthMatch && !hasNativeWealth) {
     wealthFormula = wealthMatch[1].trim();
     wealthAverage = parseInt(wealthMatch[2], 10);
+  }
+
+  // Requirements / Prerequisites parsing
+  const requirements = { raw: "", lineages: [], attributes: [] };
+  const reqMatch = desc.match(/(?:prerequisites?|requirements?)\s*:\s*([^\n\r]+)/i);
+  if (reqMatch) {
+    const reqText = reqMatch[1].trim();
+    requirements.raw = reqText;
+    const attrAlias = {
+      str: "str", strength: "str",
+      dex: "dex", dexterity: "dex",
+      end: "end", endurance: "end",
+      awr: "awr", awareness: "awr",
+      int: "int", intellect: "int",
+      cha: "cha", charisma: "cha",
+      lck: "lck", luck: "lck",
+      cor: "cor", coordination: "cor",
+    };
+    const attrMatches = [...reqText.matchAll(/\b(str|strength|dex|dexterity|end|endurance|awr|awareness|int|intellect|cha|charisma|lck|luck|cor|coordination)\s*\+?(-?\d+)/gi)];
+    for (const am of attrMatches) {
+      const key = attrAlias[am[1].toLowerCase()];
+      const min = parseInt(am[2], 10);
+      if (key && Number.isFinite(min)) {
+        requirements.attributes.push({ key, min, label: `${key.toUpperCase()} ${min >= 0 ? "+" : ""}${min}` });
+      }
+    }
+    const linMatch = reqText.match(/(?:must\s+be\s+(?:a|an)\s+)?([a-zA-Z\-\s]+?)\s+lineage\b/i);
+    if (linMatch) {
+      const linParts = linMatch[1].split(/\s+or\s+|\s*,\s*/i).map(s => s.trim().toLowerCase()).filter(Boolean);
+      requirements.lineages.push(...linParts);
+    }
   }
 
   const uuidMatches = [...rawDesc.matchAll(/@UUID\[([^\]]+)\](?:\{([^}]+)\})?/gi)].map(m => ({
@@ -1521,6 +1618,7 @@ export function parseBackgroundData(item) {
     skillCategories,
     fixedSkills,
     startingGear,
+    requirements,
     startingWealth: {
       formula: wealthFormula,
       average: wealthAverage,
@@ -2610,7 +2708,7 @@ export function resolveLineageFeatures(selectedLineage, allLineageDocs = []) {
 
   const resolveDoc = (uuidOrId, name) => {
     if (uuidOrId) {
-      const cleanId = String(uuidOrId).replace(/^.*Item\./, "").replace(/^.*Compendium\.[^\.]+\./, "").toLowerCase();
+      const cleanId = String(uuidOrId).split(".").pop().toLowerCase();
       if (docMap.has(cleanId)) return docMap.get(cleanId);
       const byId = candidates.find(c => (c.id || c._id || "").toLowerCase() === cleanId);
       if (byId) return byId;
@@ -2624,11 +2722,25 @@ export function resolveLineageFeatures(selectedLineage, allLineageDocs = []) {
     return null;
   };
 
+  // Strict folder-to-lineage matcher so "Elf" doesn't match "Half-Elf" and "Orc" doesn't match "Half-Orc"
+  const escapedBase = baseName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const strictLineageFolderRe = new RegExp(
+    `^(?:all\\s+)?${escapedBase}(?:\\s+(?:starting|all|unique|choice|milestone|core|base|lineage)?\\s*features?|\\s+lineage|\\s+traits?|\\s+talents?)?$`,
+    "i"
+  );
+  const folderMatchesLineage = (folderName) => {
+    const norm = String(folderName || "").toLowerCase().replace(/^\d+[\.\s:_-]+/, "").trim();
+    if (!norm) return false;
+    const stripped = norm.replace(/\s*lineage$/i, "").trim();
+    if (stripped === baseName || norm === lineageFullName) return true;
+    return strictLineageFolderRe.test(norm);
+  };
+
   // 2. Base Starting Features (strictly under "Starting Features" heading in HTML description)
   const baseStartingFeatures = [];
-  const startingMatch = rawDesc.match(/<h[23][^>]*>[^<]*starting features[^<]*<\/h[23]>([\s\S]*?)(?=<h[23]|$)/i);
+  const startingMatch = rawDesc.match(/<h([23])[^>]*>(?:(?!<\/h\1>)[\s\S])*?starting features(?:(?!<\/h\1>)[\s\S])*?<\/h\1>([\s\S]*?)(?=<h[23]\b|$)/i);
   if (startingMatch) {
-    const stHtml = startingMatch[1];
+    const stHtml = startingMatch[2];
     // Stop before inline "Unique Feature" text (e.g. Bhrunai)
     const beforeUnique = stHtml.split(/unique\s+features?/i)[0];
     const matches = [...beforeUnique.matchAll(/@UUID\[([^\]]+)\](?:\{([^}]+)\})?/gi)];
@@ -2642,9 +2754,9 @@ export function resolveLineageFeatures(selectedLineage, allLineageDocs = []) {
 
   // 3. Sublineages (under "Sublineage" heading in HTML, divided by <h4>)
   const sublineages = [];
-  const subMatch = rawDesc.match(/<h[23][^>]*>[^<]*sublineage[^<]*<\/h[23]>([\s\S]*?)(?=<h[23]|$)/i);
+  const subMatch = rawDesc.match(/<h([23])[^>]*>(?:(?!<\/h\1>)[\s\S])*?sublineage(?:(?!<\/h\1>)[\s\S])*?<\/h\1>([\s\S]*?)(?=<h[23]\b|$)/i);
   if (subMatch) {
-    const subHtml = subMatch[1];
+    const subHtml = subMatch[2];
     const parts = subHtml.split(/<h4[^>]*>/i);
     for (let i = 1; i < parts.length; i++) {
       const part = parts[i];
@@ -2674,12 +2786,22 @@ export function resolveLineageFeatures(selectedLineage, allLineageDocs = []) {
     }
   }
 
-  // 4. Choice Groups (e.g. Golem "Primary Material" and "Life Source")
+  // 4. Choice Groups (e.g. Golem "Primary Material" / "Life Source", or any <h3/h4> choice section)
+  const sublineageNamesLower = new Set(sublineages.map(s => s.name.toLowerCase()));
   const choiceGroups = [];
-  const groupMatches = [...rawDesc.matchAll(/<h[34][^>]*>([^<]*(?:primary material|life source)[^<]*)<\/h[34]>([\s\S]*?)(?=<h[234]|$)/gi)];
+  const groupMatches = [...rawDesc.matchAll(/<h([34])[^>]*>((?:(?!<\/h\1>)[\s\S])*?)<\/h\1>([\s\S]*?)(?=<h[234]\b|$)/gi)];
   for (const gm of groupMatches) {
-    const gName = gm[1].replace(/<[^>]+>/g, "").trim();
-    const gHtml = gm[2];
+    const gName = gm[2].replace(/<[^>]+>/g, "").trim();
+    const gNameLower = gName.toLowerCase();
+    if (!gName || sublineageNamesLower.has(gNameLower)) continue;
+    if (/^(?:starting\s+features?|sublineages?|unique\s+features?|all\s+.*features?|milestones?|traits?|physical\s+characteristics?|lore|appearance)$/i.test(gNameLower)) {
+      continue;
+    }
+    const gHtml = gm[3];
+    const isKnownChoiceHeading = /(?:primary material|life source)/i.test(gNameLower);
+    const hasChoicePrompt = /\b(?:choose|select|pick)\s+(?:one|1)\b/i.test(gHtml.replace(/<[^>]+>/g, " "));
+    if (!isKnownChoiceHeading && !hasChoicePrompt) continue;
+
     const choices = [];
     const matches = [...gHtml.matchAll(/@UUID\[([^\]]+)\](?:\{([^}]+)\})?/gi)];
     for (const m of matches) {
@@ -2692,10 +2814,10 @@ export function resolveLineageFeatures(selectedLineage, allLineageDocs = []) {
         });
       }
     }
-    if (choices.length > 0) {
+    if (choices.length >= (isKnownChoiceHeading ? 1 : 2)) {
       choiceGroups.push({
         name: gName,
-        key: gName.toLowerCase().replace(/[^a-z0-9]/g, "_"),
+        key: gNameLower.replace(/[^a-z0-9]/g, "_"),
         choices,
       });
     }
@@ -2724,7 +2846,7 @@ export function resolveLineageFeatures(selectedLineage, allLineageDocs = []) {
     const folderAncestry = filteredChain.length > 0 ? filteredChain[0].toLowerCase().replace(/lineage/i, "").trim() : "";
     const belongsToLineage = (tagAncestry && (tagAncestry === baseName || tagAncestry === lineageFullName))
       || (folderAncestry && (folderAncestry === baseName || folderAncestry === lineageFullName))
-      || filteredChain.some(f => f.toLowerCase().includes(baseName))
+      || filteredChain.some(f => folderMatchesLineage(f))
       || (doc._customCategory === "sublineage" && (!doc._customParent || doc._customParent.toLowerCase().replace(/lineage/i, "").trim() === baseName));
 
     if (!belongsToLineage) continue;
@@ -2801,7 +2923,7 @@ export function resolveLineageFeatures(selectedLineage, allLineageDocs = []) {
     const chain = (doc._folderChain || getDocumentFolderChain(doc)).map(f => f.toLowerCase().trim());
     const tags = parseExplicitItemTags(doc);
     const tagAncestry = (tags.ancestry || tags.lineage || "").toLowerCase().replace(/lineage/i, "").trim();
-    const belongs = chain.some(f => f.includes(baseName)) || (tagAncestry && (tagAncestry === baseName || tagAncestry === lineageFullName));
+    const belongs = chain.some(f => folderMatchesLineage(f)) || (tagAncestry && (tagAncestry === baseName || tagAncestry === lineageFullName));
     if (!belongs) continue;
 
     if (uniqueFeatures.some(u => (u.id || u._id) === (doc.id || doc._id) || String(u.name || "").toLowerCase().trim() === dName)) continue;
@@ -2816,7 +2938,7 @@ export function resolveLineageFeatures(selectedLineage, allLineageDocs = []) {
   // do NOT gain an additional Unique Feature at level 1 — they gain their sublineage/choice features instead.
   let uniqueCount = 0;
   if (sublineages.length === 0 && choiceGroups.length === 0) {
-    const beforeAllDesc = rawDesc.split(/<h[23][^>]*>[^<]*all\s+/i)[0];
+    const beforeAllDesc = rawDesc.split(/<h([23])[^>]*>(?:(?!<\/h\1>)[\s\S])*?all\s+/i)[0];
     if (/choose\s+(?:two|2)\s+(?:additional\s+)?(?:options?|features?)/i.test(beforeAllDesc)) {
       uniqueCount = 2;
     } else if (/unique\s+features?/i.test(beforeAllDesc) || /choose\s+(?:one|1)\s+(?:additional\s+)?(?:feature|option)/i.test(beforeAllDesc)) {
@@ -2925,7 +3047,7 @@ export const MYTHCRAFT_CANONICAL_MAGIC = [
   "Psionic",
 ];
 
-export function buildTalentTrees(talentsList = [], actorTalents = [], { effectiveLevel = null } = {}) {
+export function buildTalentTrees(talentsList = [], actorTalents = [], { effectiveLevel = null, attributes = null } = {}) {
   const ownedNames = new Set();
   for (const t of actorTalents) {
     const raw = typeof t === "string" ? t : t.name;
@@ -3020,7 +3142,7 @@ export function buildTalentTrees(talentsList = [], actorTalents = [], { effectiv
       return rMap[m] || m;
     });
     const isOwned = ownedNames.has(name.toLowerCase().trim()) || ownedNames.has(norm) || ownedNames.has(arabic);
-    const availability = checkTalentAvailability(t, actorTalents, { effectiveLevel });
+    const availability = checkTalentAvailability(t, actorTalents, { effectiveLevel, attributes });
 
     const actorItem = (actorTalents || []).find(at => {
       const atNorm = normalizeTalentName(at.name);

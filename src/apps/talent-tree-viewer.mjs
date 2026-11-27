@@ -110,9 +110,14 @@ export default class TalentTreeViewer extends HandlebarsApplicationMixin(Applica
     });
 
     // ONLY source talents found in the Class, Magic, and Specialization Talents compendiums
-    const classTalents = (await loadPacksDocuments(packs.classes)).filter(d => !isDisallowedTalentItem(d));
-    const specTalents = (await loadPacksDocuments(packs.specTalents)).filter(d => !isDisallowedTalentItem(d));
-    const magicTalents = (await loadPacksDocuments(packs.magic)).filter(d => !isDisallowedTalentItem(d));
+    const [rawClassTalents, rawSpecTalents, rawMagicTalents] = await Promise.all([
+      loadPacksDocuments(packs.classes),
+      loadPacksDocuments(packs.specTalents),
+      loadPacksDocuments(packs.magic),
+    ]);
+    const classTalents = rawClassTalents.filter(d => !isDisallowedTalentItem(d));
+    const specTalents = rawSpecTalents.filter(d => !isDisallowedTalentItem(d));
+    const magicTalents = rawMagicTalents.filter(d => !isDisallowedTalentItem(d));
 
     const allTalents = [];
     const seenNames = new Set();

@@ -467,6 +467,7 @@ export function initDamageAutomation() {
   const dataModels = [
     CONFIG.Actor?.dataModels?.character,
     CONFIG.Actor?.dataModels?.npc,
+    CONFIG.Actor?.dataModels?.siege,
     CONFIG.Actor?.dataModels?.siegeWeapon,
   ].filter(Boolean);
 
@@ -480,9 +481,9 @@ export function initDamageAutomation() {
     }
   }
 
-  // 2. Global capture-phase click interceptor for all .apply-damage and .apply-damage-btn buttons
+  // 2. Global capture-phase click interceptor for all damage application buttons
   document.addEventListener("click", async (event) => {
-    const btn = event.target?.closest?.(".apply-damage, .apply-damage-btn");
+    const btn = event.target?.closest?.(".apply-damage, .apply-damage-btn, [data-action='applyDamageToSelected'], [data-action='apply-damage']");
     if (!btn) return;
 
     // Stop core system or other module event listener from running raw damage deductions
@@ -496,7 +497,11 @@ export function initDamageAutomation() {
     const rollIndex = Number(btn.dataset.index) || 0;
     const roll = message?.rolls?.[rollIndex];
 
-    let amount = btn.dataset.value !== undefined ? Number(btn.dataset.value) : (roll?.total ?? 0);
+    const rawDatasetAmount = btn.dataset.value ?? btn.dataset.amount ?? btn.dataset.total;
+    let amount = rawDatasetAmount !== undefined ? Number(rawDatasetAmount) : (roll?.total ?? 0);
+    if (!amount && message?.rolls?.length) {
+      amount = message.rolls.reduce((sum, r) => sum + (Number(r.total) || 0), 0);
+    }
     if (event.shiftKey) amount = Math.floor(amount / 2);
 
     // Resolve Attacker Actor & Weapon
@@ -540,9 +545,13 @@ export function initDamageAutomation() {
     const actors = new Set(controlledTokens.map(t => t.actor).filter(Boolean));
 
     for (const actor of actors) {
+      if (!actor.isOwner && !game.user?.isGM) {
+        ui.notifications?.warn(`You do not have permission to modify ${actor.name}.`);
+        continue;
+      }
       if (roll?.isHeal || btn.classList.contains("apply-healing-btn")) {
         const isTemp = roll?.type !== "value";
-        if (isTemp && (amount < (actor.system?.stamina?.temporary ?? 0))) {
+        if (isTemp && (amount < (actor.system?.hp?.shield ?? 0))) {
           ui.notifications.warn("MYTHCRAFT.ChatMessage.base.Buttons.ApplyHeal.TempCapped", {
             format: { name: actor.name },
           });
@@ -578,35 +587,51 @@ export function patchFeatureUsesMaxFormula() {
 
   FeatureModelClass.prototype.prepareDerivedData = function() {
     try {
-      const formula = this.uses?.maxFormula;
-      if (!formula || formula === "0") {
-        this.uses.max = 0;
-        this.uses.value = 0 - (this.uses.spent || 0);
-        return;
+      return originalPrepareDerivedData.call(this);
+    } catch (_origErr) {
+      const origFormula = this.uses?.maxFormula;
+      if (this.uses && origFormula !== undefined) {
+        try {
+          this.uses.maxFormula = "";
+          originalPrepareDerivedData.call(this);
+        } catch (_retryErr) {
+          // Ignore if originalPrepareDerivedData still fails
+        } finally {
+          this.uses.maxFormula = origFormula;
+        }
       }
-
-      // If formula is purely numeric
-      const numericVal = Number(formula);
-      if (!isNaN(numericVal)) {
-        this.uses.max = numericVal;
-        this.uses.value = this.uses.max - (this.uses.spent || 0);
-        return;
-      }
-
-      // Try safe synchronous evaluation
       try {
-        const roll = Roll.create(formula, this.parent?.getRollData?.() || {});
-        this.uses.max = Number(roll.evaluateSync().total) || 0;
+        if (!this.uses) return;
+        const formula = this.uses.maxFormula;
+        if (!formula || formula === "0") {
+          this.uses.max = 0;
+          this.uses.value = 0 - (this.uses.spent || 0);
+          return;
+        }
+
+        // If formula is purely numeric
+        const numericVal = Number(formula);
+        if (!isNaN(numericVal)) {
+          this.uses.max = numericVal;
+          this.uses.value = this.uses.max - (this.uses.spent || 0);
+          return;
+        }
+
+        // Try safe synchronous evaluation
+        try {
+          const roll = Roll.create(formula, this.parent?.getRollData?.() || {});
+          this.uses.max = Number(roll.evaluateSync().total) || 0;
+        } catch (err) {
+          // Fallback if formula contains non-mathematical words (e.g. "Rest", "Encounter")
+          const numMatch = typeof formula === "string" ? formula.match(/\d+/) : null;
+          this.uses.max = numMatch ? Number(numMatch[0]) : 0;
+        }
+        this.uses.value = (this.uses.max || 0) - (this.uses.spent || 0);
       } catch (err) {
-        // Fallback if formula contains non-mathematical words (e.g. "Rest", "Encounter")
-        const numMatch = typeof formula === "string" ? formula.match(/\d+/) : null;
-        this.uses.max = numMatch ? Number(numMatch[0]) : 0;
-      }
-      this.uses.value = (this.uses.max || 0) - (this.uses.spent || 0);
-    } catch (err) {
-      if (this.uses) {
-        this.uses.max = Number(this.uses.max) || 0;
-        this.uses.value = this.uses.max - (this.uses.spent || 0);
+        if (this.uses) {
+          this.uses.max = Number(this.uses.max) || 0;
+          this.uses.value = this.uses.max - (this.uses.spent || 0);
+        }
       }
     }
   };

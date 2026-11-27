@@ -36,7 +36,7 @@ export function evaluateApcFormula(formula, actor) {
     cleanFormula = `Math.min(${maxMatch[1]}, ${maxMatch[2]})`;
   }
 
-  const attrs = ["str", "dex", "end", "con", "int", "awa", "per", "wis", "cha", "luck", "agi", "cor", "san"];
+  const attrs = ["str", "dex", "end", "con", "int", "awr", "per", "wis", "cha", "luck", "agi", "cor", "san"];
   for (const attr of attrs) {
     const val = Number(actor?.system?.attributes?.[attr]?.value ?? actor?.system?.attributes?.[attr] ?? 0);
     const reg = new RegExp(`@?${attr}\\b`, 'gi');
@@ -160,7 +160,7 @@ export async function checkAndEnforceAp(actor, cost, options = {}) {
   if (behavior === "disabled") return true;
 
   const currentAp = Number(actor.system?.ap?.value ?? 0);
-  const currentSap = Number(actor.system?.sap?.value ?? 0);
+  const currentSap = Number(actor.system?.ap?.special ?? 0);
   const availableAp = currentAp + currentSap;
 
   if (availableAp >= cost) return true;
@@ -281,7 +281,7 @@ export async function deductAp(actor, cost) {
   if (!actor || cost <= 0) return Number(actor?.system?.ap?.value ?? 0);
 
   const currentAp = Number(actor.system?.ap?.value ?? 0);
-  const currentSap = Number(actor.system?.sap?.value ?? 0);
+  const currentSap = Number(actor.system?.ap?.special ?? 0);
 
   let newAp = currentAp;
   let newSap = currentSap;
@@ -296,7 +296,7 @@ export async function deductAp(actor, cost) {
   }
 
   const updates = { "system.ap.value": newAp };
-  if (actor.system?.sap !== undefined) updates["system.sap.value"] = newSap;
+  if (actor.system?.ap?.special !== undefined) updates["system.ap.special"] = newSap;
 
   await actor.update(updates);
   return newAp;
@@ -353,19 +353,20 @@ export async function executeUnifiedAction(actor, item, options = {}) {
 
   // 2. Determine Attack / Roll formula
   const attrKey = (item.system?.attr || item.system?.attribute || "").toLowerCase().trim();
-  const attrMod = attrKey ? Number(actor.system?.attributes?.[attrKey] ?? 0) : 0;
+  const rawAttr = attrKey ? actor.system?.attributes?.[attrKey] : undefined;
+  const attrMod = typeof rawAttr === "object" && rawAttr !== null ? Number(rawAttr.value ?? 0) : Number(rawAttr ?? 0);
   const attackBonus = Number(item.system?.attackBonus ?? item.system?.toHit ?? item.system?.bonus ?? 0);
 
   const totalMod = attrMod + attackBonus;
   const formula = totalMod !== 0 ? `1d20 + ${totalMod}` : "1d20";
 
   const RollClass = globalThis.mythcraft?.rolls?.AttributeRoll || Roll;
-  const roll = new RollClass(formula, {}, {
+  const roll = new RollClass(formula, actor.getRollData(), {
     attribute: attrKey,
     flavor: `${item.name} Attack Roll`,
   });
 
-  await roll.roll();
+  await roll.evaluate();
 
   // 3. Deduct resources
   const attackMode = getSetting("attackAPMode", "auto");
@@ -421,7 +422,7 @@ export async function executeUnifiedAction(actor, item, options = {}) {
   const template = "modules/mythcraft-essence-sheet/templates/essence/chat/attack-card.hbs";
   let content = "";
   try {
-    content = await renderTemplate(template, cardData);
+    content = await (foundry.applications?.handlebars?.renderTemplate ?? renderTemplate)(template, cardData);
   } catch (err) {
     content = `
       <div class="mythcraft-chat-card attack-card">

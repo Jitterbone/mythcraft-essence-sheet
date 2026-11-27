@@ -130,11 +130,6 @@ export const CANONICAL_TRACK_PARENTS = {
     "track": "Branded",
     "category": "class"
   },
-  "blood rage ii**this is the same as blood rage ii in the rage": {
-    "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
-    "category": "class"
-  },
   "cleric entry": {
     "parent": "Cleric",
     "track": "Cleric Entry",
@@ -871,147 +866,147 @@ export const CANONICAL_TALENTS = {
   "eternal mark": {
     "name": "Eternal Mark",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "soul brand": {
     "name": "Soul Brand",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "soul brand ii": {
     "name": "Soul Brand II",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "spirit sight": {
     "name": "Spirit Sight",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "spirit sight ii": {
     "name": "Spirit Sight II",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "shademarked": {
     "name": "Shademarked",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "blood circle": {
     "name": "Blood Circle",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "burning brand": {
     "name": "Burning Brand",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "greatweapon": {
     "name": "Greatweapon",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "scourging resolve": {
     "name": "Scourging Resolve",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "supernatural brand": {
     "name": "Supernatural Brand",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "shademarked ii": {
     "name": "Shademarked II",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "soul brand iii": {
     "name": "Soul Brand III",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "blood circle ii": {
     "name": "Blood Circle II",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "spirit sight iii": {
     "name": "Spirit Sight III",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "greatweapon ii": {
     "name": "Greatweapon II",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "essence drink": {
     "name": "Essence Drink",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "blood circle iii": {
     "name": "Blood Circle III",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "greatweapon iii": {
     "name": "Greatweapon III",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "eternal mark ii": {
     "name": "Eternal Mark II",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },
   "scouring shockwave": {
     "name": "Scouring Shockwave",
     "parent": "Berzerker",
-    "track": "Blood Rage II**This is the same as Blood Rage II in the Rage",
+    "track": "Branded",
     "isEntry": false,
     "category": "class"
   },

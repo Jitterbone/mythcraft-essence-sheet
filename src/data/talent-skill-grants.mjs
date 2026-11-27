@@ -245,10 +245,10 @@ export const TALENT_SKILL_POINT_GRANTS = {
   "superior mentor": { points: 12, type: "all", target: "all", label: "All Skills" },
   "ignore pain ii": { points: 4, type: "category", target: "stamina", label: "Stamina Skills" },
   "ignore pain iii": { points: 4, type: "category", target: "stamina", label: "Stamina Skills" },
-  "martial arts ii:sense danger": { points: 4, type: "category", target: "observation", label: "Observation Skills" },
-  "martial arts v:predict a punch ii": { points: 4, type: "category", target: "acrobatics", label: "Acrobatics Skills" },
+  "martial arts ii: sense danger": { points: 4, type: "category", target: "observation", label: "Observation Skills" },
+  "martial arts v: predict a punch ii": { points: 4, type: "category", target: "acrobatics", label: "Acrobatics Skills" },
   "fluid forms ii": { points: 4, type: "category", target: "acrobatics", label: "Acrobatics Skills" },
-  "martial arts viii:serenity": { points: 4, type: "multi_category", targets: ["survival","knowledge","observation"], label: "Survival / Knowledge / Observation Skills" },
+  "martial arts viii: serenity": { points: 4, type: "multi_category", targets: ["survival","knowledge","observation"], label: "Survival / Knowledge / Observation Skills" },
   "mighty punch": { points: 4, type: "category", target: "athleticism", label: "Athleticism Skills" },
   "hulking": { points: 4, type: "category", target: "athleticism", label: "Athleticism Skills" },
   "mighty punch ii": { points: 4, type: "category", target: "athleticism", label: "Athleticism Skills" },
@@ -313,8 +313,8 @@ export const TALENT_SKILL_POINT_GRANTS = {
   "uncaged": { points: 4, type: "multi_category", targets: ["observation","survival"], label: "Observation / Survival Skills" },
   "boon of etalun": { points: 6, type: "multi_category", targets: ["observation","survival"], label: "Observation / Survival Skills" },
   "prowess of sekh": { points: 6, type: "multi_category", targets: ["athleticism","acrobatics","stamina"], label: "Athleticism / Acrobatics / Stamina Skills" },
-  "edmari’s emotional emancipation": { points: 2, type: "category", target: "influence", label: "Influence Skills" },
-  "stravon conclave’s serenity": { points: 2, type: "category", target: "influence", label: "Influence Skills" },
+  "edmari's emotional emancipation": { points: 2, type: "category", target: "influence", label: "Influence Skills" },
+  "stravon conclave's serenity": { points: 2, type: "category", target: "influence", label: "Influence Skills" },
   "unwavering": { points: 4, type: "multi_category", targets: ["athleticism","stamina"], label: "Athleticism / Stamina Skills" },
   "pious": { points: 4, type: "multi_category", targets: ["influence","knowledge"], label: "Influence / Knowledge Skills" },
   "pious iii": { points: 4, type: "multi_category", targets: ["influence","knowledge"], label: "Influence / Knowledge Skills" },
@@ -384,7 +384,12 @@ export function getTalentSkillPointGrant(talentOrItem) {
   const rawName = typeof talentOrItem === "string"
     ? talentOrItem
     : (talentOrItem.name || "");
-  const cleanName = rawName.replace(/[\*\(\)]/g, "").trim().toLowerCase();
+  const cleanName = rawName
+    .replace(/[’‘]/g, "'")
+    .replace(/:\s*/g, ": ")
+    .replace(/[\*\(\)]/g, "")
+    .trim()
+    .toLowerCase();
 
   // 1. Direct match in canonical grants dictionary
   let grantDef = TALENT_SKILL_POINT_GRANTS[cleanName];
@@ -438,10 +443,13 @@ export function getTalentSkillPointGrant(talentOrItem) {
 
   // Infer category or attribute if not explicitly in dictionary
   if (!grantDef && !target && !targets) {
-    const tags = Array.isArray(talentOrItem.tags)
-      ? talentOrItem.tags.map(t => String(t).toLowerCase())
-      : [];
-    const stack = String(talentOrItem.stack || "").toLowerCase();
+    const rawTags = talentOrItem.tags || talentOrItem.system?.tags;
+    const tags = Array.isArray(rawTags)
+      ? rawTags.map(t => String(typeof t === "string" ? t : (t?.name || t?.id || "")).toLowerCase())
+      : (rawTags instanceof Set ? Array.from(rawTags).map(t => String(t).toLowerCase()) : []);
+    const stack = String(
+      talentOrItem.stack || talentOrItem.flags?.["mythcraft-essence-sheet"]?.canonicalStack || ""
+    ).toLowerCase();
 
     if (tags.includes("int") || tags.includes("intellect")) {
       type = "attribute";

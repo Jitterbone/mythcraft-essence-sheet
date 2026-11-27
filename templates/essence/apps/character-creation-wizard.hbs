@@ -133,7 +133,7 @@
               <div class="ccx-h-icon"><i class="fas fa-shield-heart"></i></div>
               <div class="ccx-h-title-col">
                 <span class="ccx-h-step-tag">03 &bull; VITALITY &amp; DEFENSES</span>
-                <h4 class="ccx-h-title">{{#if (eq data.hpMode 'set')}}{{setHpValue}} HP (Set){{else}}11 + 1{{hpData.die}} HP{{/if}} &bull; {{calculatedAp}} AP</h4>
+                <h4 class="ccx-h-title">{{#if (eq data.hpMode 'set')}}{{setHpValue}} HP (Set){{else if hpData.die}}11 + 1{{hpData.die}} HP{{else}}11 HP (No Die){{/if}} &bull; {{calculatedAp}} AP</h4>
               </div>
               <div class="ccx-h-status">
                 {{#if (gt step 3)}}<i class="fas fa-circle-check"></i>{{else if (eq step 3)}}<span class="ccx-pulse-dot"></span>{{else}}<i class="fas fa-lock"></i>{{/if}}
@@ -593,14 +593,14 @@
                 <div class="ccx-stage-banner-text">
                   <span class="ccx-stage-overline">STAGE 02 &bull; ABILITY MATRIX</span>
                   <h3>Assign Attributes</h3>
-                  <p>You have <strong>{{pool.totalPool}} Attribute Points</strong> to allocate (5 base{{#if data.bonusAttributePoints}} + {{data.bonusAttributePoints}} bonus{{/if}}). Decreasing attributes below 0 refunds points to the pool. Level 1 cap is <strong>+{{levelCap}}</strong>.</p>
+                  <p>You have <strong>{{pool.totalPool}} Attribute Points</strong> to allocate ({{baseAttributePool}} base{{#if data.bonusAttributePoints}} + {{data.bonusAttributePoints}} bonus{{/if}}). Decreasing attributes below 0 refunds points to the pool. Level 1 cap is <strong>+{{levelCap}}</strong>.</p>
                 </div>
               </div>
 
               <div class="attr-pool-status {{#if (lt pool.remaining 0)}}error{{/if}}">
                 <div class="pool-stat">
                   <span class="pool-lbl">Base Pool:</span>
-                  <span class="pool-val">5</span>
+                  <span class="pool-val">{{baseAttributePool}}</span>
                 </div>
                 {{#if data.bonusAttributePoints}}
                   <div class="pool-stat bonus-stat" data-tooltip="{{bonusAttributeSourcesTooltip}}">
@@ -689,7 +689,7 @@
                   <div class="mode-radio"><i class="fas {{#if (eq data.hpMode 'roll')}}fa-circle-dot{{else}}fa-circle{{/if}}"></i></div>
                   <div class="mode-info">
                     <h4>Roll Hit Points Dice</h4>
-                    <p>Roll <strong>10 + 1 + 1{{hpData.die}}</strong> in chat upon character creation.</p>
+                    <p>{{#if hpData.die}}Roll <strong>10 + 1 + 1{{hpData.die}}</strong> in chat upon character creation.{{else}}No bonus HP die at END {{data.attributes.end}} &mdash; starts at <strong>11 HP</strong>.{{/if}}</p>
                   </div>
                 </div>
               </div>
@@ -779,6 +779,40 @@
                 </div>
 
                 {{#if selectedBackground}}
+                  {{#if backgroundRequirementWarnings.length}}
+                    <div class="fixed-skills-banner background-req-warning" style="border-color: rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.12); margin-top: 10px;">
+                      <i class="fas fa-triangle-exclamation" style="color: #f59e0b;"></i>
+                      <div class="fixed-skills-content">
+                        <h5>Background Requirements:</h5>
+                        {{#each backgroundRequirementWarnings as |warn|}}
+                          <p class="fixed-skill-desc" style="margin: 2px 0;">{{warn}}</p>
+                        {{/each}}
+                      </div>
+                    </div>
+                  {{/if}}
+
+                  {{#if selectedBackgroundDesc}}
+                    <div class="prof-description-box background-detail-box" style="margin-top: 10px;">
+                      <h6 class="box-sub"><i class="fas fa-scroll"></i> {{selectedBackground.name}} Details:</h6>
+                      <div class="background-desc-html">{{{selectedBackgroundDesc}}}</div>
+                    </div>
+                  {{/if}}
+
+                  {{#if parsedBackground.startingGear.length}}
+                    <div class="prof-gear-box" style="margin-top: 10px;">
+                      <h6 class="box-sub"><i class="fas fa-shield"></i> Background Starting Equipment:</h6>
+                      <div class="gear-preview-chips">
+                        {{#each parsedBackground.startingGear as |gear|}}
+                          <span class="gear-chip">
+                            {{#if gear.img}}<img src="{{gear.img}}" class="gear-chip-img" alt="{{gear.name}}" />{{/if}}
+                            <span class="gear-chip-name">{{gear.name}}</span>
+                            {{#if (gt gear.quantity 1)}}<span class="gear-chip-qty">&times;{{gear.quantity}}</span>{{/if}}
+                          </span>
+                        {{/each}}
+                      </div>
+                    </div>
+                  {{/if}}
+
                   <div class="selection-confirm-row">
                     <button type="button" class="wizard-confirm-btn {{#if data.backgroundConfirmed}}confirmed{{/if}}" data-action="confirmBackground">
                       <i class="fas {{#if data.backgroundConfirmed}}fa-check-double{{else}}fa-check{{/if}}"></i>
@@ -882,7 +916,7 @@
                   {{#if (or (gt lineageSkillPool 0) fixedLineageSkills.length)}}
                     <div class="lineage-skill-allocator-subbox">
                       <div class="stage-header">
-                        <h4><i class="fas fa-dna"></i> Lineage Feature Skill Bonuses ({{#each lineageSkillSourceNames as |sName|}}{{sName}}{{#unless @last}}, {{/unless}}{{/each}})</h4>
+                        <h4><i class="fas fa-dna"></i> Lineage Feature Skill Bonuses{{#if lineageSkillSourceNames.length}} ({{#each lineageSkillSourceNames as |sName|}}{{sName}}{{#unless @last}}, {{/unless}}{{/each}}){{/if}}</h4>
                         {{#if (gt lineageSkillPool 0)}}
                           <div class="skill-pool-tracker">
                             <span>Bonus Points: <strong>{{lineageSkillPool}}</strong></span>
@@ -901,7 +935,7 @@
                             <h5>Fixed Lineage Feature Skill Bonus:</h5>
                             <div class="fixed-skills-pills">
                               {{#each fixedLineageSkills as |fs|}}
-                                <span class="fixed-skill-pill"><i class="fas fa-plus"></i> {{fs.value}} {{fs.name}} <small>({{fs.source}})</small></span>
+                                <span class="fixed-skill-pill"><i class="fas fa-plus"></i> {{fs.value}} {{fs.name}}{{#if fs.source}} <small>({{fs.source}})</small>{{/if}}</span>
                               {{/each}}
                             </div>
                           </div>
@@ -1040,7 +1074,7 @@
                               </div>
                             {{/if}}
                           </div>
-                          {{#if selectedProfession.isEncouraged}}
+                          {{#if selectedProfessionIsEncouraged}}
                             <span class="encouraged-pill"><i class="fas fa-star"></i> Background Synergy: +{{parsedBackground.encouragedProfessions.bonusValue}} {{parsedBackground.encouragedProfessions.bonusSkill}}</span>
                           {{/if}}
                         </div>
@@ -1073,7 +1107,7 @@
                             {{#each parsedProfession.fixedSkills as |skill|}}
                               <span class="prof-skill-pill fixed"><i class="fas fa-plus"></i> {{skill.value}} {{skill.name}}</span>
                             {{/each}}
-                            {{#if selectedProfession.isEncouraged}}
+                            {{#if selectedProfessionIsEncouraged}}
                               <span class="prof-skill-pill synergy"><i class="fas fa-star"></i> +{{parsedBackground.encouragedProfessions.bonusValue}} {{parsedBackground.encouragedProfessions.bonusSkill}} ({{selectedBackground.name}} Bonus)</span>
                             {{/if}}
                           </div>
@@ -1181,7 +1215,7 @@
                             </div>
                           {{/if}}
                         </div>
-                        {{#if selectedProfession2.isEncouraged}}
+                        {{#if selectedProfession2IsEncouraged}}
                           <span class="encouraged-pill"><i class="fas fa-star"></i> Background Synergy: +{{parsedBackground.encouragedProfessions.bonusValue}} {{parsedBackground.encouragedProfessions.bonusSkill}}</span>
                         {{/if}}
                       </div>
@@ -1418,7 +1452,7 @@
                   <img src="{{actor.img}}" alt="{{actor.name}}" />
                   <div>
                     <h4>{{actor.name}}</h4>
-                    <span>Level 1 Adventurer &bull; {{calculatedAp}} AP &bull; {{#if (eq data.hpMode 'set')}}{{setHpValue}} HP{{else}}11 + 1{{hpData.die}} HP{{/if}}</span>
+                    <span>Level 1 Adventurer &bull; {{calculatedAp}} AP &bull; {{#if (eq data.hpMode 'set')}}{{setHpValue}} HP{{else if hpData.die}}11 + 1{{hpData.die}} HP{{else}}11 HP{{/if}}</span>
                   </div>
                 </div>
 
@@ -1439,6 +1473,15 @@
                           <div class="ccx-node-sub-arrow"><i class="fas fa-arrow-down"></i></div>
                           <div class="ccx-node-pill teal"><i class="fas fa-code-branch"></i> {{selectedSublineage.name}}</div>
                         {{/if}}
+                        {{#each choiceGroups as |grp|}}
+                          {{#if grp.chosenOption}}
+                            <div class="ccx-node-sub-arrow"><i class="fas fa-arrow-down"></i></div>
+                            <div class="ccx-node-pill teal">
+                              {{#if grp.chosenOption.img}}<img src="{{grp.chosenOption.img}}" alt="{{grp.chosenOption.name}}" />{{/if}}
+                              <span><strong>{{grp.name}}:</strong> {{grp.chosenOption.name}}</span>
+                            </div>
+                          {{/if}}
+                        {{/each}}
                         {{#each baseStartingFeatures as |f|}}
                           <div class="ccx-node-sub-arrow"><i class="fas fa-arrow-down"></i></div>
                           <div class="ccx-node-pill"><img src="{{f.img}}" alt="{{f.name}}" /> {{f.name}}</div>

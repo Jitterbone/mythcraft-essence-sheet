@@ -108,6 +108,7 @@ import {
   deductSp,
 } from "../features/sp-ap-rolls.mjs";
 import ActiveEffectManager from "../apps/active-effect-manager.mjs";
+import { sanitizeGmOnlyFields } from "../features/permissions-fix.mjs";
 import {
   getActorActiveEffectBonuses,
   adjustDerivedSubmitData,
@@ -1285,7 +1286,8 @@ export async function rollWeaponItem(actor, item, { rollMode = null, ta = 0, td 
     if (!allowed) return;
   }
 
-  if (apc > 0 && game.combat?.started && getSetting("attackAPMode", "auto") !== "disabled") {
+  const apMode = getSetting("attackAPMode", "auto");
+  if (apc > 0 && game.combat?.started && apMode === "auto") {
     await deductAp(actor, apc);
   }
 
@@ -1532,6 +1534,7 @@ export async function rollWeaponItem(actor, item, { rollMode = null, ta = 0, td 
         critHit,
         isCrit,
         isFumble,
+        apDeducted: apMode !== "prompt",
       },
     },
   };
@@ -1756,24 +1759,14 @@ export default class EssenceCharacterSheet extends CharacterSheet {
    * Helper to prompt a confirmation dialog before deletion.
    */
   static async #confirmDeletion(title, message) {
-    if (foundry.applications?.api?.DialogV2?.confirm) {
-      return await foundry.applications.api.DialogV2.confirm({
-        window: { title },
-        content: `<p style="margin-bottom: 8px; font-size: 13px;">${message}</p><p style="font-size: 11px; opacity: 0.7;">This action cannot be undone.</p>`,
-        yes: { label: "Delete", icon: "fas fa-trash", callback: () => true },
-        no: { label: "Cancel", icon: "fas fa-times", callback: () => false },
-        defaultYes: false,
-        rejectClose: false,
-      });
-    } else {
-      return await Dialog.confirm({
-        title,
-        content: `<p style="margin-bottom: 8px; font-size: 13px;">${message}</p><p style="font-size: 11px; opacity: 0.7;">This action cannot be undone.</p>`,
-        yes: () => true,
-        no: () => false,
-        defaultYes: false,
-      });
-    }
+    return await foundry.applications.api.DialogV2.confirm({
+      window: { title },
+      content: `<p style="margin-bottom: 8px; font-size: 13px;">${message}</p><p style="font-size: 11px; opacity: 0.7;">This action cannot be undone.</p>`,
+      yes: { label: "Delete", icon: "fas fa-trash", callback: () => true },
+      no: { label: "Cancel", icon: "fas fa-times", callback: () => false },
+      defaultYes: false,
+      rejectClose: false,
+    });
   }
 
   static async #deleteDoc(event, target) {
@@ -1945,7 +1938,8 @@ export default class EssenceCharacterSheet extends CharacterSheet {
 
     const attr = imgElement.dataset.edit || "img";
     const current = foundry.utils.getProperty(this.document, attr);
-    const fp = new FilePicker({
+    const FilePickerClass = foundry.applications?.apps?.FilePicker?.implementation ?? FilePicker;
+    const fp = new FilePickerClass({
       type: "image",
       current,
       callback: path => {
@@ -2223,19 +2217,22 @@ export default class EssenceCharacterSheet extends CharacterSheet {
         <div class="equip-options-container">${optionsHtml}</div>
       </div>`;
 
-      const d = new Dialog({
-        title: "Equip Shield",
+      const d = new foundry.applications.api.DialogV2({
+        window: { title: "Equip Shield" },
         content: dialogContent,
-        buttons: { cancel: { icon: '<i class="fas fa-times"></i>', label: "Cancel" } },
-        render: (html) => {
-          html.find(".equip-picker-option").on("click", async (e) => {
-            const pickedId = e.currentTarget.dataset.itemId;
-            const pickedItem = this.actor.items.get(pickedId);
-            if (pickedItem) {
-              await toggleEquipShield(this.actor, pickedItem);
-              this.render(false);
-            }
-            d.close();
+        buttons: [{ action: "cancel", icon: "fas fa-times", label: "Cancel" }],
+        render: (event, dialog) => {
+          const root = dialog?.element ?? event?.target?.element;
+          root?.querySelectorAll(".equip-picker-option").forEach(btn => {
+            btn.addEventListener("click", async (e) => {
+              const pickedId = e.currentTarget.dataset.itemId;
+              const pickedItem = this.actor.items.get(pickedId);
+              if (pickedItem) {
+                await toggleEquipShield(this.actor, pickedItem);
+                this.render(false);
+              }
+              d.close();
+            });
           });
         },
       });
@@ -2262,19 +2259,22 @@ export default class EssenceCharacterSheet extends CharacterSheet {
         <div class="equip-options-container">${optionsHtml}</div>
       </div>`;
 
-      const d = new Dialog({
-        title: "Wear Armor Enhancement",
+      const d = new foundry.applications.api.DialogV2({
+        window: { title: "Wear Armor Enhancement" },
         content: dialogContent,
-        buttons: { cancel: { icon: '<i class="fas fa-times"></i>', label: "Cancel" } },
-        render: (html) => {
-          html.find(".equip-picker-option").on("click", async (e) => {
-            const pickedId = e.currentTarget.dataset.itemId;
-            const pickedItem = this.actor.items.get(pickedId);
-            if (pickedItem) {
-              await EssenceCharacterSheet.#toggleWearEnhancement.call(this, e, e.currentTarget);
-              this.render(false);
-            }
-            d.close();
+        buttons: [{ action: "cancel", icon: "fas fa-times", label: "Cancel" }],
+        render: (event, dialog) => {
+          const root = dialog?.element ?? event?.target?.element;
+          root?.querySelectorAll(".equip-picker-option").forEach(btn => {
+            btn.addEventListener("click", async (e) => {
+              const pickedId = e.currentTarget.dataset.itemId;
+              const pickedItem = this.actor.items.get(pickedId);
+              if (pickedItem) {
+                await EssenceCharacterSheet.#toggleWearEnhancement.call(this, e, e.currentTarget);
+                this.render(false);
+              }
+              d.close();
+            });
           });
         },
       });
@@ -2302,19 +2302,22 @@ export default class EssenceCharacterSheet extends CharacterSheet {
         <div class="equip-options-container">${optionsHtml}</div>
       </div>`;
 
-      const d = new Dialog({
-        title: "Don Body Armor",
+      const d = new foundry.applications.api.DialogV2({
+        window: { title: "Don Body Armor" },
         content: dialogContent,
-        buttons: { cancel: { icon: '<i class="fas fa-times"></i>', label: "Cancel" } },
-        render: (html) => {
-          html.find(".equip-picker-option").on("click", async (e) => {
-            const pickedId = e.currentTarget.dataset.itemId;
-            const pickedItem = this.actor.items.get(pickedId);
-            if (pickedItem) {
-              await EssenceCharacterSheet.#toggleDonArmor.call(this, e, e.currentTarget);
-              this.render(false);
-            }
-            d.close();
+        buttons: [{ action: "cancel", icon: "fas fa-times", label: "Cancel" }],
+        render: (event, dialog) => {
+          const root = dialog?.element ?? event?.target?.element;
+          root?.querySelectorAll(".equip-picker-option").forEach(btn => {
+            btn.addEventListener("click", async (e) => {
+              const pickedId = e.currentTarget.dataset.itemId;
+              const pickedItem = this.actor.items.get(pickedId);
+              if (pickedItem) {
+                await EssenceCharacterSheet.#toggleDonArmor.call(this, e, e.currentTarget);
+                this.render(false);
+              }
+              d.close();
+            });
           });
         },
       });
@@ -2442,29 +2445,33 @@ export default class EssenceCharacterSheet extends CharacterSheet {
       </div>
     </div>`;
 
-    const d = new Dialog({
-      title: `Equip to ${handTitle}`,
+    const d = new foundry.applications.api.DialogV2({
+      window: { title: `Equip to ${handTitle}` },
       content: dialogContent,
-      buttons: {
-        cancel: {
-          icon: '<i class="fas fa-times"></i>',
+      buttons: [
+        {
+          action: "cancel",
+          icon: "fas fa-times",
           label: "Cancel",
         },
-      },
-      render: (html) => {
-        html.find(".equip-picker-option").on("click", async (e) => {
-          const pickedId = e.currentTarget.dataset.itemId;
-          const itemType = e.currentTarget.dataset.itemType;
-          const pickedItem = this.actor.items.get(pickedId);
-          if (pickedItem) {
-            if (itemType === "shield" || isShield(pickedItem)) {
-              await toggleEquipShield(this.actor, pickedItem, hand);
-            } else {
-              await toggleEquipWeapon(this.actor, pickedItem, hand);
+      ],
+      render: (event, dialog) => {
+        const root = dialog?.element ?? event?.target?.element;
+        root?.querySelectorAll(".equip-picker-option").forEach(btn => {
+          btn.addEventListener("click", async (e) => {
+            const pickedId = e.currentTarget.dataset.itemId;
+            const itemType = e.currentTarget.dataset.itemType;
+            const pickedItem = this.actor.items.get(pickedId);
+            if (pickedItem) {
+              if (itemType === "shield" || isShield(pickedItem)) {
+                await toggleEquipShield(this.actor, pickedItem, hand);
+              } else {
+                await toggleEquipWeapon(this.actor, pickedItem, hand);
+              }
+              this.render(false);
             }
-            this.render(false);
-          }
-          d.close();
+            d.close();
+          });
         });
       },
     });
@@ -3019,7 +3026,8 @@ export default class EssenceCharacterSheet extends CharacterSheet {
 
     // Intercept Level input changes to open Level Up & HP Calculator
     const levelInput = this.element.querySelector("input[name='system.level']");
-    if (levelInput) {
+    if (levelInput && !levelInput.dataset.essenceBound) {
+      levelInput.dataset.essenceBound = "true";
       levelInput.addEventListener("change", (event) => {
         const newLvl = parseInt(event.target.value, 10);
         const curLvl = this.actor.system.level || 0;
@@ -3036,32 +3044,10 @@ export default class EssenceCharacterSheet extends CharacterSheet {
       });
     }
 
-    // Endurance Threshold change detection: prompt HP recalculation
-    const endInput = this.element.querySelector("input[name='system.attributes.end']");
-    if (endInput) {
-      endInput.addEventListener("change", async (event) => {
-        const oldEnd = Number(this.actor.system.attributes?.end ?? 0);
-        const newEnd = parseInt(event.target.value, 10);
-        if (isNaN(newEnd)) return;
-
-        const oldTh = getEnduranceThreshold(oldEnd);
-        const newTh = getEnduranceThreshold(newEnd);
-
-        if (oldTh.threshold !== newTh.threshold) {
-          const level = Math.max(1, this.actor.system.level || 1);
-          setTimeout(() => {
-            new LevelUpDialog(this.actor, {
-              mode: "recalculate",
-              targetLevel: level,
-            }).render(true);
-          }, 250);
-        }
-      });
-    }
-
     // Fear tracker input listener
     const fearInput = this.element.querySelector("input[name='flags.mythcraft-essence-sheet.fear'], input[name='fear.value']");
-    if (fearInput) {
+    if (fearInput && !fearInput.dataset.essenceBound) {
+      fearInput.dataset.essenceBound = "true";
       fearInput.addEventListener("change", async (event) => {
         const val = Math.max(0, parseInt(event.target.value, 10) || 0);
         await this.actor.update({ "flags.mythcraft-essence-sheet.fear": val });
@@ -3070,7 +3056,8 @@ export default class EssenceCharacterSheet extends CharacterSheet {
 
     // Soul Damage input listener
     const soulDamageInput = this.element.querySelector("input[name='flags.mythcraft-essence-sheet.soulDamage'], input[name='soulDamage.value'], input[name='system.soulDamage']");
-    if (soulDamageInput) {
+    if (soulDamageInput && !soulDamageInput.dataset.essenceBound) {
+      soulDamageInput.dataset.essenceBound = "true";
       soulDamageInput.addEventListener("change", async (event) => {
         const val = Math.max(0, parseInt(event.target.value, 10) || 0);
         await this.actor.update({
@@ -3082,7 +3069,8 @@ export default class EssenceCharacterSheet extends CharacterSheet {
 
     // Magic Attribute selector listener
     const magicAttrSelect = this.element.querySelector(".magic-attr-dropdown, #magic-attr-select");
-    if (magicAttrSelect) {
+    if (magicAttrSelect && !magicAttrSelect.dataset.essenceBound) {
+      magicAttrSelect.dataset.essenceBound = "true";
       magicAttrSelect.addEventListener("change", async (event) => {
         event.stopPropagation();
         const val = event.target.value;
@@ -3097,6 +3085,8 @@ export default class EssenceCharacterSheet extends CharacterSheet {
     // Per-Spell Attribute dropdown listener
     const spellAttrSelects = this.element.querySelectorAll(".spell-attribute-dropdown, [data-spell-attribute]");
     spellAttrSelects.forEach(sel => {
+      if (sel.dataset.essenceBound) return;
+      sel.dataset.essenceBound = "true";
       sel.addEventListener("change", async (event) => {
         event.stopPropagation();
         event.preventDefault();
@@ -3125,6 +3115,8 @@ export default class EssenceCharacterSheet extends CharacterSheet {
     // Right-click to Delete Origin Items (Lineage, Background, Profession)
     const originFilledChips = this.element.querySelectorAll(".origin-chip.origin-filled");
     originFilledChips.forEach(chip => {
+      if (chip.dataset.essenceBound) return;
+      chip.dataset.essenceBound = "true";
       chip.addEventListener("contextmenu", async (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -3145,7 +3137,8 @@ export default class EssenceCharacterSheet extends CharacterSheet {
     // Right-click Image Popout for Actor Portrait & all Item Images on Sheet
     const ImagePopoutApp = foundry.applications.apps.ImagePopout || globalThis.ImagePopout;
     const portraitEl = this.element.querySelector(".portrait-box, .portrait-img, img[data-edit='img']");
-    if (portraitEl) {
+    if (portraitEl && !portraitEl.dataset.essenceBound) {
+      portraitEl.dataset.essenceBound = "true";
       portraitEl.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -3163,6 +3156,8 @@ export default class EssenceCharacterSheet extends CharacterSheet {
 
     const itemImages = this.element.querySelectorAll(".item-img, .nested-item-img, .talent-img, .feature-img, .spell-img, .drawer-item-img, [data-item-id] img");
     itemImages.forEach(imgEl => {
+      if (imgEl.dataset.essenceBound) return;
+      imgEl.dataset.essenceBound = "true";
       imgEl.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -3183,6 +3178,8 @@ export default class EssenceCharacterSheet extends CharacterSheet {
     // Live Auto-Update for Currency Inputs on the Character Sheet
     const sheetCurrencyInputs = this.element.querySelectorAll(".currency-input");
     sheetCurrencyInputs.forEach(input => {
+      if (input.dataset.essenceBound) return;
+      input.dataset.essenceBound = "true";
       let sheetCurrDebounce = null;
       const saveSheetCurrency = async () => {
         const key = input.dataset.key || input.name.replace(/^system\.currency\./, "");
@@ -3214,6 +3211,8 @@ export default class EssenceCharacterSheet extends CharacterSheet {
     // Allow clicking anywhere on an item/spell/feature/effect/armor card to expand/collapse details
     const expandableRows = this.element.querySelectorAll(".item-row, .spell-card, .feature-row, .talent-card, .effect-row, .armor-row, .weapon-row, .gear-row, .trait-card");
     for (const row of expandableRows) {
+      if (row.dataset.essenceBound) continue;
+      row.dataset.essenceBound = "true";
       row.addEventListener("click", (e) => {
         // Ignore clicks on buttons, inputs, selects, links, or specific action triggers
         if (e.target.closest("button, input, select, textarea, a, .item-img, .item-name, [data-action='viewDoc'], [data-action='deleteDoc'], [data-action='toggleDonArmor'], [data-action='toggleAttunement'], [data-action='toggleFavorite'], [data-action='postItemToChat'], [data-action='rollAttack'], [data-action='rollDamage'], [data-action='postSpellToChat'], [data-action='editEffect']")) {
@@ -3232,6 +3231,8 @@ export default class EssenceCharacterSheet extends CharacterSheet {
     // Dedicated listener for favorite toggle buttons
     const favButtons = this.element.querySelectorAll(".favorite-btn, [data-action='toggleFavorite']");
     favButtons.forEach(btn => {
+      if (btn.dataset.essenceBound) return;
+      btn.dataset.essenceBound = "true";
       btn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -3242,6 +3243,8 @@ export default class EssenceCharacterSheet extends CharacterSheet {
     // Dedicated listener for posting items (talents, features, etc.) to chat
     const postItemBtns = this.element.querySelectorAll("[data-action='postItemToChat']");
     postItemBtns.forEach(btn => {
+      if (btn.dataset.essenceBound) return;
+      btn.dataset.essenceBound = "true";
       btn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -3252,6 +3255,8 @@ export default class EssenceCharacterSheet extends CharacterSheet {
     // Dedicated listener for toggleEffect buttons
     const toggleEffectBtns = this.element.querySelectorAll("[data-action='toggleEffect']");
     toggleEffectBtns.forEach(btn => {
+      if (btn.dataset.essenceBound) return;
+      btn.dataset.essenceBound = "true";
       btn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -3262,6 +3267,8 @@ export default class EssenceCharacterSheet extends CharacterSheet {
     // Dedicated listener for createEffect buttons
     const createEffectBtns = this.element.querySelectorAll("[data-action='createEffect']");
     createEffectBtns.forEach(btn => {
+      if (btn.dataset.essenceBound) return;
+      btn.dataset.essenceBound = "true";
       btn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -3272,6 +3279,8 @@ export default class EssenceCharacterSheet extends CharacterSheet {
     // Dedicated listener for toggleJournalCard buttons & rows
     const journalCards = this.element.querySelectorAll("[data-action='toggleJournalCard']");
     journalCards.forEach(el => {
+      if (el.dataset.essenceBound) return;
+      el.dataset.essenceBound = "true";
       el.addEventListener("click", (e) => {
         // Ignore clicks on inner inputs, buttons, or editors
         if (e.target.closest("input, button.remove-btn, .card-description, prose-mirror")) return;
@@ -3284,6 +3293,8 @@ export default class EssenceCharacterSheet extends CharacterSheet {
     // Live Auto-Update for Journal, Additional Info, Contacts, and Resources
     const journalInputs = this.element.querySelectorAll(".journal-tab input[name], .journal-tab textarea[name]");
     journalInputs.forEach(input => {
+      if (input.dataset.essenceBound) return;
+      input.dataset.essenceBound = "true";
       let debounce = null;
       const saveInput = async () => {
         const name = input.name;
@@ -3305,6 +3316,8 @@ export default class EssenceCharacterSheet extends CharacterSheet {
     // Live Auto-Update for Personality and Appearance fields
     const bioInputs = this.element.querySelectorAll(".biography-tab input[name], .biography-tab textarea[name]");
     bioInputs.forEach(input => {
+      if (input.dataset.essenceBound) return;
+      input.dataset.essenceBound = "true";
       let debounce = null;
       const saveBioInput = async () => {
         const name = input.name;
@@ -3347,6 +3360,42 @@ export default class EssenceCharacterSheet extends CharacterSheet {
         }
       }
     }
+
+    // Safeguard document name so it never causes schema validation errors
+    if (!data.name || typeof data.name !== "string" || !data.name.trim()) {
+      data.name = this.actor.name || "Character";
+    }
+
+    // Preserve existing document img if none is provided
+    if (!data.img) {
+      data.img = this.actor.img;
+    }
+
+    // Clean any array or comma-delimited values in appearance fields
+    for (const key of ["system.appearance.height", "system.appearance.weight", "system.appearance.age"]) {
+      if (Array.isArray(data[key])) {
+        data[key] = (data[key].find(v => v !== "" && v !== null && v !== undefined) || "").toString().replace(/,/g, "").trim();
+      } else if (typeof data[key] === "string" && data[key].includes(",")) {
+        data[key] = data[key].replace(/,/g, "").trim();
+      }
+    }
+
+    // Map custom currency inputs to schema keys
+    const activeCurrencies = getActiveCurrencies();
+    const currCounts = {};
+    let hasCurrencyInput = false;
+    for (const c of activeCurrencies) {
+      if (`system.currency.${c.key}` in data) {
+        currCounts[c.key] = Number(data[`system.currency.${c.key}`]) || 0;
+        delete data[`system.currency.${c.key}`];
+        hasCurrencyInput = true;
+      }
+    }
+    if (hasCurrencyInput) {
+      const currUpdates = getActorCurrencyUpdates(currCounts, activeCurrencies);
+      Object.assign(data, currUpdates);
+    }
+
     if (!game.user?.isGM) {
       sanitizeGmOnlyFields(data);
     }
@@ -3385,28 +3434,16 @@ export default class EssenceCharacterSheet extends CharacterSheet {
   }
 
   /** @inheritdoc */
-  async _preparePartContext(partId, context, options) {
-    if (this.actor?.system?.movement && typeof this.actor.system.movement === "object") {
-      if ("speed" in this.actor.system.movement) {
-        delete this.actor.system.movement.speed;
-      }
-    }
-    return super._preparePartContext(partId, context, options);
-  }
-
-  /** @inheritdoc */
   async _prepareContext(options) {
     if (this.actor?.system?.movement && typeof this.actor.system.movement === "object") {
       if ("speed" in this.actor.system.movement) {
         delete this.actor.system.movement.speed;
       }
     }
-    // Ensure effective armor, AR, defenses, and restrictions are calculated
-    applyEffectiveArmorAndDefenses(this.actor);
 
     const context = await super._prepareContext(options);
 
-    // Re-apply to ensure context.system and actor.system match computed values
+    // Apply effective armor, AR, defenses, and restrictions so context.system and actor.system match computed values
     applyEffectiveArmorAndDefenses(this.actor);
 
     // Ensure actor and document are always available in all templates
@@ -5359,48 +5396,6 @@ export default class EssenceCharacterSheet extends CharacterSheet {
   }
 
   /** @inheritdoc */
-  _processFormData(event, form, formData) {
-    const data = super._processFormData(event, form, formData);
-
-    // Safeguard document name so it never causes schema validation errors
-    if (!data.name || typeof data.name !== "string" || !data.name.trim()) {
-      data.name = this.actor.name || "Character";
-    }
-
-    // Preserve existing document img if none is provided
-    if (!data.img) {
-      data.img = this.actor.img;
-    }
-
-    // Clean any array or comma-delimited values in appearance fields
-    for (const key of ["system.appearance.height", "system.appearance.weight", "system.appearance.age"]) {
-      if (Array.isArray(data[key])) {
-        data[key] = (data[key].find(v => v !== "" && v !== null && v !== undefined) || "").toString().replace(/,/g, "").trim();
-      } else if (typeof data[key] === "string" && data[key].includes(",")) {
-        data[key] = data[key].replace(/,/g, "").trim();
-      }
-    }
-
-    // Map custom currency inputs to schema keys
-    const activeCurrencies = getActiveCurrencies();
-    const currCounts = {};
-    let hasCurrencyInput = false;
-    for (const c of activeCurrencies) {
-      if (`system.currency.${c.key}` in data) {
-        currCounts[c.key] = Number(data[`system.currency.${c.key}`]) || 0;
-        delete data[`system.currency.${c.key}`];
-        hasCurrencyInput = true;
-      }
-    }
-    if (hasCurrencyInput) {
-      const currUpdates = getActorCurrencyUpdates(currCounts, activeCurrencies);
-      Object.assign(data, currUpdates);
-    }
-
-    return data;
-  }
-
-  /** @inheritdoc */
   async _onDropItem(event, data) {
     if (!this.isEditable) return false;
 
@@ -5446,16 +5441,6 @@ export default class EssenceCharacterSheet extends CharacterSheet {
       }
       this.expandedItems.add(`container-${targetContainerId}`);
       this.render(false);
-    }
-
-    if (Array.isArray(createdItems)) {
-      for (const ci of createdItems) {
-        if (ci && (ci.type === "talent" || ci.type === "feature")) {
-          TalentGrantDialog.processTalentGrantsAndPicks(this.actor, ci).catch(err => {
-            console.error("mythcraft-essence-sheet | Error processing talent grants on drop:", err);
-          });
-        }
-      }
     }
 
     return createdItems;

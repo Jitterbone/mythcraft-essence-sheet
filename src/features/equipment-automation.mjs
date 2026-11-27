@@ -1356,13 +1356,13 @@ export function applyEffectiveArmorAndDefenses(actor) {
   const donnedArmor = getDonnedArmor(actor);
   const equippedEnhancement = getEquippedEnhancement(actor);
   const armorAuto = getSetting("armorAutomation", true);
+  const aeBonuses = getActorActiveEffectBonuses(actor);
 
   if (armorAuto) {
     if (!actor.system.defenses) actor.system.defenses = {};
 
     const baseDex = Number(actor.system.attributes?.dex ?? 0);
 
-    const aeBonuses = getActorActiveEffectBonuses(actor);
     const allDefDelta = Number(aeBonuses.allDefensesDelta || 0);
     const physDefDelta = Number(aeBonuses.physicalDefensesDelta || 0);
     const mentDefDelta = Number(aeBonuses.mentalDefensesDelta || 0);
@@ -1519,7 +1519,7 @@ export function applyEffectiveArmorAndDefenses(actor) {
   }
 
   // 4. Speed & STR Minimum (Combine donned armor, enhancement STR min, and Active Effect speed modifiers)
-  const aeSpeed = getActorActiveEffectBonuses(actor);
+  const aeSpeed = aeBonuses;
   const enhStrMin = parseSignedNumber(equippedEnhancement?.system?.strMin ?? equippedEnhancement?.system?.strMinMod, 0);
   const armorStrMin = donnedArmor ? parseSignedNumber(donnedArmor.system?.strMin, 0) : 0;
   const totalStrMin = Math.max(0, armorStrMin + enhStrMin);
@@ -2319,6 +2319,7 @@ export async function toggleEquipWeapon(actor, item, targetHand = null) {
       });
     } else {
       // 1H weapon: Stow any 2H weapon currently equipped
+      const stowedIds = new Set();
       for (const other of otherEquippedWeapons) {
         if (getWeaponEffectiveGrip(other) === "2h") {
           await other.update({
@@ -2326,11 +2327,15 @@ export async function toggleEquipWeapon(actor, item, targetHand = null) {
             "flags.mythcraft-essence-sheet.equippedHand": null,
             "system.equipped": false,
           });
+          stowedIds.add(other.id);
         }
       }
 
+      // Re-filter remaining equipped weapons after stowing 2H weapons
+      const remainingEquippedWeapons = otherEquippedWeapons.filter(w => !stowedIds.has(w.id));
+
       // Collect all occupied hand items
-      const allHandItems = [...otherEquippedWeapons, ...equippedShields];
+      const allHandItems = [...remainingEquippedWeapons, ...equippedShields];
       let assignedHand = targetHand;
 
       if (!assignedHand) {

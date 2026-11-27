@@ -50,7 +50,7 @@ export async function applyConditionDamage(actor, formula = "1d4", type = "damag
   try {
     const RollClass = globalThis.mythcraft?.rolls?.DamageRoll || Roll;
     const roll = new RollClass(formula);
-    await roll.roll();
+    await roll.evaluate();
 
     const currentHp = Number(actor.system?.hp?.value ?? 0);
     const newHp = Math.max(0, currentHp - roll.total);
@@ -105,7 +105,6 @@ export function initConditionAutomation() {
       statuses: [statusId],
       description: condition.description || effect.description || "",
       img: condition.img,
-      icon: condition.img,
     });
   });
 
@@ -164,28 +163,28 @@ export function initConditionAutomation() {
     const currentUserId = game.user?.id ?? game.userId;
     if (currentUserId !== userId || !combat.combatant) return;
 
-    const actor = combat.combatant.actor;
-    if (!actor || actor.type !== "character") return;
-
     if (round.turn === undefined && round.round === undefined) return;
 
-    // Dazed: Cap current AP at 3
-    const isDazed = actor.statuses?.has("dazed") || actor.effects?.some(e => !e.disabled && e.statuses?.has("dazed"));
-    if (isDazed) {
-      const currentAP = Number(actor.system.ap?.value ?? 0);
-      if (currentAP > 3) {
-        await actor.update({ "system.ap.value": 3 });
-        ui.notifications.info(`${actor.name} is Dazed (AP capped at 3).`);
+    const actor = combat.combatant.actor;
+    if (actor && actor.type === "character") {
+      // Dazed: Cap current AP at 3
+      const isDazed = actor.statuses?.has("dazed") || actor.effects?.some(e => !e.disabled && e.statuses?.has("dazed"));
+      if (isDazed) {
+        const currentAP = Number(actor.system.ap?.value ?? 0);
+        if (currentAP > 3) {
+          await actor.update({ "system.ap.value": 3 });
+          ui.notifications.info(`${actor.name} is Dazed (AP capped at 3).`);
+        }
       }
-    }
 
-    // Stunned: Cap current AP at 1
-    const isStunned = actor.statuses?.has("stunned") || actor.effects?.some(e => !e.disabled && e.statuses?.has("stunned"));
-    if (isStunned) {
-      const currentAP = Number(actor.system.ap?.value ?? 0);
-      if (currentAP > 1) {
-        await actor.update({ "system.ap.value": 1 });
-        ui.notifications.info(`${actor.name} is Stunned (AP capped at 1).`);
+      // Stunned: Cap current AP at 1
+      const isStunned = actor.statuses?.has("stunned") || actor.effects?.some(e => !e.disabled && e.statuses?.has("stunned"));
+      if (isStunned) {
+        const currentAP = Number(actor.system.ap?.value ?? 0);
+        if (currentAP > 1) {
+          await actor.update({ "system.ap.value": 1 });
+          ui.notifications.info(`${actor.name} is Stunned (AP capped at 1).`);
+        }
       }
     }
 

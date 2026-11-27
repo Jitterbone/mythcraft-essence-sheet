@@ -16,6 +16,7 @@ import {
   calculateTotalBaseUnits,
   executePurchaseDeduction,
 } from "./wallet-dialog.mjs";
+import { escapeHTML } from "../utils/security.mjs";
 
 /**
  * Parse cost from a dropped item document or index entry
@@ -107,9 +108,9 @@ export async function processItemPurchase(actor, costData, item) {
 
       <div class="receipt-body">
         <div class="receipt-item-banner">
-          <img src="${item.img || 'icons/svg/item-bag.svg'}" class="receipt-item-img" />
+          <img src="${escapeHTML(item.img || 'icons/svg/item-bag.svg')}" class="receipt-item-img" />
           <div class="receipt-item-details">
-            <span class="receipt-item-name">${item.name}</span>
+            <span class="receipt-item-name">${escapeHTML(item.name)}</span>
             <span class="receipt-inventory-badge"><i class="fas fa-box-archive"></i> Added to Inventory</span>
           </div>
         </div>
@@ -174,7 +175,7 @@ export default class ItemAcquisitionDialog extends HandlebarsApplicationMixin(Ap
     return new Promise(resolve => {
       const dialog = new this(data);
       dialog.#resolve = resolve;
-      dialog.render(true);
+      dialog.render({ force: true });
     });
   }
 

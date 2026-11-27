@@ -99,20 +99,6 @@ export default class EssenceSiegeWeaponSheet extends SiegeWeaponSheet {
   expandedEffects = new Set();
 
   /* ─────────────────────────────────────────────────────────────────────────
-   *  Form Submission Handling
-   * ──────────────────────────────────────────────────────────────────────── */
-
-  /** @inheritdoc */
-  _prepareSubmitData(event, form, formData) {
-    const data = super._prepareSubmitData(event, form, formData);
-    // Ensure img is not submitted with an invalid empty/non-string value that fails FilePathField validation
-    if (!data.img || typeof data.img !== "string" || !data.img.includes(".")) {
-      delete data.img;
-    }
-    return data;
-  }
-
-  /* ─────────────────────────────────────────────────────────────────────────
    *  Context Preparation
    * ──────────────────────────────────────────────────────────────────────── */
 
@@ -306,7 +292,8 @@ export default class EssenceSiegeWeaponSheet extends SiegeWeaponSheet {
 
     const attr = imgElement.dataset.edit || "img";
     const current = foundry.utils.getProperty(this.actor, attr);
-    const fp = new FilePicker({
+    const FilePickerClass = foundry.applications?.apps?.FilePicker?.implementation ?? FilePicker;
+    const fp = new FilePickerClass({
       type: "image",
       current: current,
       callback: (path) => {
@@ -343,9 +330,10 @@ export default class EssenceSiegeWeaponSheet extends SiegeWeaponSheet {
     const item = this.actor.items.get(itemId);
     if (!item) return;
 
-    const confirmed = await Dialog.confirm({
-      title: "Delete Action",
+    const confirmed = await foundry.applications.api.DialogV2.confirm({
+      window: { title: "Delete Action" },
       content: `<p>Are you sure you want to delete <strong>${item.name}</strong> from this siege engine?</p>`,
+      rejectClose: false,
     });
     if (confirmed) await item.delete();
   }
@@ -515,9 +503,10 @@ export default class EssenceSiegeWeaponSheet extends SiegeWeaponSheet {
     const effect = this.actor.effects.get(effectId);
     if (!effect) return;
 
-    const confirmed = await Dialog.confirm({
-      title: "Delete Effect",
+    const confirmed = await foundry.applications.api.DialogV2.confirm({
+      window: { title: "Delete Effect" },
       content: `<p>Are you sure you want to delete effect <strong>${effect.name}</strong>?</p>`,
+      rejectClose: false,
     });
     if (confirmed) await effect.delete();
   }

@@ -126,7 +126,7 @@ export default class LegacyAeAdjustmentDialog extends HandlebarsApplicationMixin
     for (const actor of game.actors || []) {
       if (actor.type === "character") this._selectedIds.add(actor.id);
     }
-    this.render(false);
+    this.render({ force: false });
   }
 
   static #onSelectWithChanges() {
@@ -136,12 +136,12 @@ export default class LegacyAeAdjustmentDialog extends HandlebarsApplicationMixin
       const preview = previewLegacyActorAeAdjustment(actor);
       if (preview.hasChanges) this._selectedIds.add(actor.id);
     }
-    this.render(false);
+    this.render({ force: false });
   }
 
   static #onDeselectAll() {
     this._selectedIds.clear();
-    this.render(false);
+    this.render({ force: false });
   }
 
   static #onProceedToConfirm() {
@@ -151,12 +151,12 @@ export default class LegacyAeAdjustmentDialog extends HandlebarsApplicationMixin
       return;
     }
     this._step = "confirm";
-    this.render(false);
+    this.render({ force: false });
   }
 
   static #onBackToSelect() {
     this._step = "select";
-    this.render(false);
+    this.render({ force: false });
   }
 
   static async #onExecuteAdjustment() {
@@ -172,13 +172,17 @@ export default class LegacyAeAdjustmentDialog extends HandlebarsApplicationMixin
     this._plainTextLog = LegacyAeAdjustmentDialog.#buildPlainTextLog(logs);
     this._step = "results";
 
-    for (const app of Object.values(ui.windows || {})) {
+    const openApps = new Set([
+      ...(foundry.applications?.instances?.values?.() || []),
+      ...Object.values(ui.windows || {}),
+    ]);
+    for (const app of openApps) {
       if (app?.actor && this._selectedIds.has(app.actor.id)) {
-        app.render(false);
+        app.render?.({ force: false });
       }
     }
 
-    this.render(false);
+    this.render({ force: false });
   }
 
   static async #onCopyLog() {

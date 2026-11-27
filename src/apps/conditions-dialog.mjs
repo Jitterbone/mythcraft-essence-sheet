@@ -118,8 +118,8 @@ export default class ConditionsDialog extends HandlebarsApplicationMixin(Applica
     const cards = this.element.querySelectorAll(".condition-toggle-card");
     for (const card of cards) {
       const checkbox = card.querySelector('input[type="checkbox"]');
-      card.addEventListener("click", () => {
-        checkbox.checked = !checkbox.checked;
+      if (!checkbox) continue;
+      checkbox.addEventListener("change", () => {
         card.classList.toggle("active", checkbox.checked);
       });
     }
@@ -134,7 +134,7 @@ export default class ConditionsDialog extends HandlebarsApplicationMixin(Applica
 
     for (const [k, v] of Object.entries(rawData)) {
       if (k.startsWith("condition_") && v) {
-        selectedStatusIds.add(v);
+        selectedStatusIds.add(typeof v === "string" ? v : k.slice("condition_".length));
       }
     }
 

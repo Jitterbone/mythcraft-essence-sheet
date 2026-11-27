@@ -156,7 +156,8 @@ export function initCombatAutomation() {
 
   // 1. Turn Start: AP Reset & Reactive AP Carryover (GM only)
   Hooks.on("updateCombat", async (combat, changed, options, userId) => {
-    if (!game.user?.isGM) return;
+    const isActiveGM = game.users?.activeGM ? game.users.activeGM.isSelf : Boolean(game.user?.isGM);
+    if (!isActiveGM) return;
     if (changed.round === undefined && changed.turn === undefined) return;
 
     // Reset movement strides on turn/round change
@@ -179,25 +180,28 @@ export function initCombatAutomation() {
     // Reactive AP cap: ceil(level / 2) + 1
     const reactiveCap = Math.ceil(level / 2) + 1;
     const carryover = Math.min(Math.max(0, currentAp), reactiveCap);
-    const newAp = maxAp + carryover;
+    const isStunned = actor.statuses?.has("stunned") || actor.effects?.some(e => !e.disabled && e.statuses?.has("stunned"));
+    const isDazed = actor.statuses?.has("dazed") || actor.effects?.some(e => !e.disabled && e.statuses?.has("dazed"));
+    let newAp = maxAp + carryover;
+    if (isStunned) {
+      newAp = Math.min(newAp, 0);
+    } else if (isDazed) {
+      newAp = Math.min(newAp, 2);
+    }
 
     if (turnMode === "prompt") {
-      new Dialog({
-        title: `Turn Start AP: ${actor.name}`,
-        content: `<p>Reset AP for <strong>${actor.name}</strong> to <strong>${newAp} AP</strong> (${maxAp} Max + ${carryover} Reactive Carryover)?</p>`,
-        buttons: {
-          yes: {
-            icon: '<i class="fas fa-check"></i>',
-            label: "Reset AP",
-            callback: async () => {
-              await actor.update({ "system.ap.value": newAp });
-              ui.notifications.info(`Reset AP for ${actor.name} to ${newAp}.`);
-            }
-          },
-          skip: { icon: '<i class="fas fa-times"></i>', label: "Skip" }
-        },
-        default: "yes"
-      }).render(true);
+      const capNote = isStunned ? ", capped at 0 by Stunned" : isDazed ? ", capped at 2 by Dazed" : "";
+      const confirmed = await foundry.applications.api.DialogV2.confirm({
+        window: { title: `Turn Start AP: ${actor.name}` },
+        content: `<p>Reset AP for <strong>${actor.name}</strong> to <strong>${newAp} AP</strong> (${maxAp} Max + ${carryover} Reactive Carryover${capNote})?</p>`,
+        yes: { label: "Reset AP", icon: "fas fa-check", default: true },
+        no: { label: "Skip", icon: "fas fa-times" },
+        rejectClose: false,
+      });
+      if (confirmed) {
+        await actor.update({ "system.ap.value": newAp });
+        ui.notifications.info(`Reset AP for ${actor.name} to ${newAp}.`);
+      }
     } else {
       await actor.update({ "system.ap.value": newAp });
       console.log(`[MythCraft Essence] Turn start: ${actor.name} AP reset to ${newAp} (${maxAp} + ${carryover} carryover).`);
@@ -206,7 +210,8 @@ export function initCombatAutomation() {
 
   // 2. Combat End: Restore Full AP to All Player Characters
   Hooks.on("deleteCombat", async (combat, options, userId) => {
-    if (!game.user?.isGM) return;
+    const isActiveGM = game.users?.activeGM ? game.users.activeGM.isSelf : Boolean(game.user?.isGM);
+    if (!isActiveGM) return;
     resetTurnMovementStride();
 
     for (const actor of game.actors.filter(a => a.type === "character")) {
@@ -244,7 +249,7 @@ export function initCombatAutomation() {
     const stridesNeeded = Math.floor(totalDist / strideFeet);
 
     if (stridesNeeded > 0) {
-      const availableAp = Number(actor.system?.ap?.value ?? 0) + Number(actor.system?.sap?.value ?? 0);
+      const availableAp = Number(actor.system?.ap?.value ?? 0) + Number(actor.system?.ap?.special ?? actor.system?.sap?.value ?? 0);
       if (availableAp < stridesNeeded && apBehavior === "block") {
         ui.notifications.error(`[Movement Blocked] ${actor.name} does not have enough AP to move ${dist} ft (${stridesNeeded} AP needed, ${availableAp} available).`);
         return false;
@@ -280,19 +285,14 @@ export function initCombatAutomation() {
 
     if (strides > 0) {
       if (moveMode === "prompt") {
-        new Dialog({
-          title: `Movement AP: ${actor.name}`,
+        const confirmed = await foundry.applications.api.DialogV2.confirm({
+          window: { title: `Movement AP: ${actor.name}` },
           content: `<p><strong>${actor.name}</strong> moved <strong>${dist} ft</strong> (${strides} stride${strides > 1 ? "s" : ""}). Deduct <strong>${strides} AP</strong>?</p>`,
-          buttons: {
-            yes: {
-              icon: '<i class="fas fa-check"></i>',
-              label: `Deduct ${strides} AP`,
-              callback: () => deductAp(actor, strides)
-            },
-            skip: { icon: '<i class="fas fa-times"></i>', label: "Skip" }
-          },
-          default: "yes"
-        }).render(true);
+          yes: { label: `Deduct ${strides} AP`, icon: "fas fa-check", default: true },
+          no: { label: "Skip", icon: "fas fa-times" },
+          rejectClose: false,
+        });
+        if (confirmed) await deductAp(actor, strides);
       } else {
         await deductAp(actor, strides);
       }
@@ -321,19 +321,14 @@ export function initCombatAutomation() {
       // Check if SP was already deducted by unified action
       if (!message.flags?.["mythcraft-essence-sheet"]?.spDeducted) {
         if (spellMode === "prompt") {
-          new Dialog({
-            title: `Cast ${item.name}`,
+          const confirmed = await foundry.applications.api.DialogV2.confirm({
+            window: { title: `Cast ${item.name}` },
             content: `<p>Deduct <strong>${spCost} SP</strong> from <strong>${actor.name}</strong>?</p>`,
-            buttons: {
-              yes: {
-                icon: '<i class="fas fa-check"></i>',
-                label: `Deduct ${spCost} SP`,
-                callback: () => deductSp(actor, spCost)
-              },
-              skip: { icon: '<i class="fas fa-times"></i>', label: "Skip" }
-            },
-            default: "yes"
-          }).render(true);
+            yes: { label: `Deduct ${spCost} SP`, icon: "fas fa-check", default: true },
+            no: { label: "Skip", icon: "fas fa-times" },
+            rejectClose: false,
+          });
+          if (confirmed) await deductSp(actor, spCost);
         } else {
           await deductSp(actor, spCost);
         }
@@ -347,19 +342,14 @@ export function initCombatAutomation() {
       if (apCost > 0 && attackMode !== "disabled") {
         if (!message.flags?.["mythcraft-essence-sheet"]?.apDeducted && !message.flags?.["mythcraft-hud"]?.processedAP) {
           if (attackMode === "prompt") {
-            new Dialog({
-              title: `Action: ${item.name}`,
+            const confirmed = await foundry.applications.api.DialogV2.confirm({
+              window: { title: `Action: ${item.name}` },
               content: `<p>Deduct <strong>${apCost} AP</strong> from <strong>${actor.name}</strong>?</p>`,
-              buttons: {
-                yes: {
-                  icon: '<i class="fas fa-check"></i>',
-                  label: `Deduct ${apCost} AP`,
-                  callback: () => deductAp(actor, apCost)
-                },
-                skip: { icon: '<i class="fas fa-times"></i>', label: "Skip" }
-              },
-              default: "yes"
-            }).render(true);
+              yes: { label: `Deduct ${apCost} AP`, icon: "fas fa-check", default: true },
+              no: { label: "Skip", icon: "fas fa-times" },
+              rejectClose: false,
+            });
+            if (confirmed) await deductAp(actor, apCost);
           } else {
             await deductAp(actor, apCost);
           }

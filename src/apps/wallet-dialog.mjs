@@ -229,9 +229,10 @@ export const ALLOWED_SHOP_ITEM_TYPES = new Set([
 /**
  * Search all Item compendiums and world items for matching items (gear, weapons, armor only)
  * @param {string} query
+ * @param {Array<object>|null} [cachedCompendiumEntries=null]
  * @returns {Promise<Array<{ uuid: string, name: string, img: string, type: string, costData: object | null }>>}
  */
-export async function searchCompendiumItems(query) {
+export async function searchCompendiumItems(query, cachedCompendiumEntries = null) {
   if (!query || typeof query !== "string" || query.trim().length < 1) return [];
   const q = query.toLowerCase().trim();
   const results = [];
@@ -255,24 +256,33 @@ export async function searchCompendiumItems(query) {
   }
 
   // 2. Search Compendium Item Packs (gear, weapons, armor only)
-  const itemPacks = game.packs.filter(p => p.documentName === "Item");
-  for (const pack of itemPacks) {
-    const index = await pack.getIndex({ fields: ["img", "type", "system.cost", "system.price", "system.value"] });
-    for (const entry of index) {
-      const entryType = entry.type?.toLowerCase();
-      if (!ALLOWED_SHOP_ITEM_TYPES.has(entryType)) continue;
+  let entries = cachedCompendiumEntries;
+  if (!entries) {
+    const itemPacks = game.packs.filter(p => p.documentName === "Item");
+    const packIndexes = await Promise.all(
+      itemPacks.map(pack =>
+        pack.getIndex({ fields: ["img", "type", "system.cost", "system.price", "system.value"] })
+          .then(index => Array.from(index).filter(e => ALLOWED_SHOP_ITEM_TYPES.has(e.type?.toLowerCase())))
+          .catch(() => [])
+      )
+    );
+    entries = packIndexes.flat();
+  }
 
-      if (entry.name.toLowerCase().includes(q)) {
-        const costData = parseItemCost(entry);
-        results.push({
-          uuid: entry.uuid,
-          name: entry.name,
-          img: entry.img,
-          type: entry.type,
-          costData,
-        });
-        if (results.length >= 14) return results;
-      }
+  for (const entry of entries) {
+    const entryType = entry.type?.toLowerCase();
+    if (!ALLOWED_SHOP_ITEM_TYPES.has(entryType)) continue;
+
+    if (entry.name.toLowerCase().includes(q)) {
+      const costData = parseItemCost(entry);
+      results.push({
+        uuid: entry.uuid,
+        name: entry.name,
+        img: entry.img,
+        type: entry.type,
+        costData,
+      });
+      if (results.length >= 14) return results;
     }
   }
 
@@ -315,6 +325,27 @@ export default class WalletDialog extends HandlebarsApplicationMixin(Application
 
   #selectedItemUuid = null;
   #searchDebounceTimer = null;
+  #docClickAbortController = null;
+  #searchSeq = 0;
+  #compendiumIndexPromise = null;
+
+  /**
+   * Lazily load and cache the combined shoppable compendium item index for this dialog instance.
+   * @returns {Promise<Array<object>>}
+   */
+  async #getCompendiumItemIndex() {
+    if (!this.#compendiumIndexPromise) {
+      const itemPacks = game.packs.filter(p => p.documentName === "Item");
+      this.#compendiumIndexPromise = Promise.all(
+        itemPacks.map(pack =>
+          pack.getIndex({ fields: ["img", "type", "system.cost", "system.price", "system.value"] })
+            .then(index => Array.from(index).filter(e => ALLOWED_SHOP_ITEM_TYPES.has(e.type?.toLowerCase())))
+            .catch(() => [])
+        )
+      ).then(arrays => arrays.flat());
+    }
+    return this.#compendiumIndexPromise;
+  }
 
   /**
    * Safe accessor for actor document
@@ -452,10 +483,15 @@ export default class WalletDialog extends HandlebarsApplicationMixin(Application
     const descInput = html.querySelector('[name="purchase_desc"]');
     const dropdown = html.querySelector('.compendium-search-dropdown');
 
+    // Clean up any prior document-level click listener before re-binding
+    this.#docClickAbortController?.abort();
+    this.#docClickAbortController = null;
+
     if (descInput && dropdown) {
       descInput.addEventListener("input", (e) => {
         const query = e.target.value.trim();
         clearTimeout(this.#searchDebounceTimer);
+        const seq = ++this.#searchSeq;
 
         if (query.length < 1) {
           dropdown.classList.remove("visible");
@@ -465,7 +501,9 @@ export default class WalletDialog extends HandlebarsApplicationMixin(Application
         }
 
         this.#searchDebounceTimer = setTimeout(async () => {
-          const results = await searchCompendiumItems(query);
+          const cachedEntries = await this.#getCompendiumItemIndex();
+          const results = await searchCompendiumItems(query, cachedEntries);
+          if (seq !== this.#searchSeq) return;
           if (!results.length) {
             dropdown.innerHTML = `<div class="search-empty-hint"><i class="fas fa-search"></i> No items found matching "${escapeHTML(query)}"</div>`;
             dropdown.classList.add("visible");
@@ -520,13 +558,24 @@ export default class WalletDialog extends HandlebarsApplicationMixin(Application
         }, 150);
       });
 
-      // Close dropdown when clicking outside
+      // Close dropdown when clicking outside (cleaned up via AbortController)
+      this.#docClickAbortController = new AbortController();
       document.addEventListener("click", (e) => {
         if (!html.contains(e.target)) {
           dropdown.classList.remove("visible");
         }
-      }, { capture: true });
+      }, { capture: true, signal: this.#docClickAbortController.signal });
     }
+  }
+
+  /** @inheritdoc */
+  _onClose(options) {
+    this.#docClickAbortController?.abort();
+    this.#docClickAbortController = null;
+    clearTimeout(this.#searchDebounceTimer);
+    this.#searchDebounceTimer = null;
+    this.#compendiumIndexPromise = null;
+    return super._onClose?.(options);
   }
 
   /**
@@ -606,9 +655,9 @@ export default class WalletDialog extends HandlebarsApplicationMixin(Application
 
         <div class="receipt-body">
           <div class="receipt-item-banner">
-            <img src="${itemImg || 'icons/svg/item-bag.svg'}" class="receipt-item-img" />
+            <img src="${escapeHTML(itemImg || 'icons/svg/item-bag.svg')}" class="receipt-item-img" />
             <div class="receipt-item-details">
-              <span class="receipt-item-name">${itemDesc}</span>
+              <span class="receipt-item-name">${escapeHTML(itemDesc)}</span>
               ${purchasedDoc ? '<span class="receipt-inventory-badge"><i class="fas fa-box-archive"></i> Added to Inventory</span>' : '<span class="receipt-inventory-badge general"><i class="fas fa-bag-shopping"></i> Item / Service</span>'}
             </div>
           </div>
@@ -670,7 +719,15 @@ export default class WalletDialog extends HandlebarsApplicationMixin(Application
     for (const c of currencies) {
       currentCounts[c.key] = getActorCurrencyCount(actor, c);
     }
-    currentCounts[chosenCurr.key] = (currentCounts[chosenCurr.key] || 0) + amount;
+    if (Number.isInteger(amount)) {
+      currentCounts[chosenCurr.key] = (currentCounts[chosenCurr.key] || 0) + amount;
+    } else {
+      const addedBaseUnits = Math.round(amount * chosenCurr.rate);
+      const addedCounts = packBaseUnitsToCurrencies(addedBaseUnits, currencies);
+      for (const c of currencies) {
+        currentCounts[c.key] = (currentCounts[c.key] || 0) + (addedCounts[c.key] || 0);
+      }
+    }
 
     const updates = getActorCurrencyUpdates(currentCounts, currencies);
     await actor.update(updates);

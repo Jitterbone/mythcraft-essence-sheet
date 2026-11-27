@@ -64717,10 +64717,11 @@ export const TALENT_LIBRARY_BY_ID = {
     "grantedTalents": [
       {
         "type": "grant_talent",
-        "talentName": "Magic Entry Talent matching Spirit Tag (Student of the Arcane, Warden of the Primal,",
+        "talentName": "Student of the Arcane",
         "alternatives": [
-          "Magic Entry Talent matching Spirit Tag (Student of the Arcane, Warden of the Primal,",
-          "Initiate of the Occult)"
+          "Student of the Arcane",
+          "Warden of the Primal",
+          "Initiate of the Occult"
         ],
         "raw": "Gain Magic Entry Talent matching Spirit Tag (Student of the Arcane, Warden of the Primal, or Initiate of the Occult)"
       }
@@ -115022,7 +115023,8 @@ export function getTalentLibraryEntry(itemOrName, contextClassOrTrack = null) {
     return TALENT_LIBRARY_BY_ID[itemOrName.trim().toUpperCase()] || null;
   }
   if (typeof itemOrName === "object") {
-    const flagId = itemOrName.flags?.["mythcraft-essence-sheet"]?.canonicalTalentId || itemOrName.canonicalTalentId;
+    const modFlags = itemOrName.flags?.["mythcraft-essence-sheet"];
+    const flagId = modFlags?.canonicalTalentId || modFlags?.canonicalId || itemOrName.canonicalTalentId || itemOrName.canonicalId;
     if (flagId && TALENT_LIBRARY_BY_ID[flagId]) {
       return TALENT_LIBRARY_BY_ID[flagId];
     }
@@ -115091,6 +115093,15 @@ export function getTalentLibraryEntry(itemOrName, contextClassOrTrack = null) {
  * @param {string|null} [contextClassOrTrack=null]
  * @returns {Array<object>}
  */
+const MODE_TO_CHANGE_TYPE = {
+  0: "custom",
+  1: "multiply",
+  2: "add",
+  3: "downgrade",
+  4: "upgrade",
+  5: "override",
+};
+
 export function getTalentActiveEffectsData(itemOrName, actor = null, contextClassOrTrack = null) {
   const entry = getTalentLibraryEntry(itemOrName, contextClassOrTrack);
   if (!entry || !entry.automatable || !Array.isArray(entry.activeEffects) || entry.activeEffects.length === 0) {
@@ -115098,11 +115109,23 @@ export function getTalentActiveEffectsData(itemOrName, actor = null, contextClas
   }
 
   const itemImg = (typeof itemOrName === "object" && itemOrName?.img) ? itemOrName.img : null;
+  const isV14 = Number(globalThis.game?.release?.generation ?? 14) >= 14;
 
   return entry.activeEffects.map(ae => {
     const cloned = structuredClone ? structuredClone(ae) : JSON.parse(JSON.stringify(ae));
     if (itemImg && (!cloned.img || cloned.img === "icons/svg/book.svg")) {
       cloned.img = itemImg;
+    }
+    if (isV14 && Array.isArray(cloned.changes)) {
+      cloned.changes = cloned.changes.map(c => {
+        if (!c || typeof c !== "object") return c;
+        const next = { ...c };
+        if (!next.type) {
+          next.type = MODE_TO_CHANGE_TYPE[Number(next.mode ?? 2)] || "add";
+        }
+        delete next.mode;
+        return next;
+      });
     }
     return cloned;
   });

@@ -244,7 +244,8 @@ export default class EssenceNPCSheet extends NPCSheet {
 
     const attr = imgElement.dataset.edit || "img";
     const current = foundry.utils.getProperty(this.document, attr);
-    const fp = new FilePicker({
+    const FilePickerClass = foundry.applications?.apps?.FilePicker?.implementation ?? FilePicker;
+    const fp = new FilePickerClass({
       type: "image",
       current,
       callback: path => {
@@ -673,7 +674,6 @@ export default class EssenceNPCSheet extends NPCSheet {
     const isInactive = effectType === "inactive";
     const effectData = {
       name: isTemporary ? "New Temporary Effect" : isInactive ? "New Inactive Effect" : "New Passive Effect",
-      icon: "icons/svg/aura.svg",
       img: "icons/svg/aura.svg",
       disabled: isInactive,
       duration: isTemporary ? { rounds: 1 } : {},
@@ -1192,11 +1192,16 @@ export default class EssenceNPCSheet extends NPCSheet {
       const inActiveCombat = Boolean(enableTurnStates && combat?.started && combatant);
       const isMyTurn = inActiveCombat && combat.combatant?.actorId === this.actor.id;
 
-      for (const feat of allFeatures) {
+      const rollData = this.actor.getRollData();
+      const enrichedDescs = await Promise.all(
+        allFeatures.map(feat => enrichText(feat.system?.description?.value ?? feat.system?.description ?? "", { rollData }))
+      );
+
+      for (let i = 0; i < allFeatures.length; i++) {
+        const feat = allFeatures[i];
         const cat = (feat.system?.category || "").toLowerCase();
         const expanded = this.expandedItems.has(feat.id);
-        const descVal = feat.system?.description?.value ?? feat.system?.description ?? "";
-        const descHTML = await enrichText(descVal, { rollData: this.actor.getRollData() });
+        const descHTML = enrichedDescs[i];
         
         // Attack/Damage Info
         const attackBonusRaw = feat.system?.attackBonus ?? feat.system?.toHit ?? feat.system?.attackModifier ?? feat.system?.attack;
@@ -1818,6 +1823,7 @@ export default class EssenceNPCSheet extends NPCSheet {
     // never clips over item row controls. The handle is a direct child of this.element (the application),
     // not inside .window-content, so it needs JS targeting.
     requestAnimationFrame(() => {
+      if (!this.element) return;
       const handle = this.element.querySelector('.window-resizable-handle');
       if (handle) {
         handle.style.position = 'absolute';
@@ -1858,7 +1864,8 @@ export default class EssenceNPCSheet extends NPCSheet {
     // Right-click Image Popout for NPC Portrait & all Item Images on Sheet
     const ImagePopoutApp = foundry.applications.apps.ImagePopout || globalThis.ImagePopout;
     const portraitEl = this.element.querySelector(".npc-portrait-box, .portrait-img, img[data-edit='img']");
-    if (portraitEl) {
+    if (portraitEl && !portraitEl.dataset.essenceBound) {
+      portraitEl.dataset.essenceBound = "true";
       portraitEl.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -1876,6 +1883,8 @@ export default class EssenceNPCSheet extends NPCSheet {
 
     const itemImages = this.element.querySelectorAll(".action-img, .reaction-img, .feature-img, .spell-img, .item-img, [data-item-id] img");
     itemImages.forEach(imgEl => {
+      if (imgEl.dataset.essenceBound) return;
+      imgEl.dataset.essenceBound = "true";
       imgEl.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -1896,6 +1905,8 @@ export default class EssenceNPCSheet extends NPCSheet {
     // Live auto-saving on vital inputs (HP, Shield, Max, AR, Level, Death Points)
     const liveInputs = this.element.querySelectorAll(".npc-sheet-header input[name], .npc-stats-tab input[name]");
     liveInputs.forEach(input => {
+      if (input.dataset.essenceBound) return;
+      input.dataset.essenceBound = "true";
       let debounce = null;
       const saveInput = async () => {
         const name = input.name;
@@ -1956,14 +1967,18 @@ export default class EssenceNPCSheet extends NPCSheet {
       }
     };
 
-    hpInput?.addEventListener("input", updateLiveHpBars);
-    hpMaxInput?.addEventListener("input", updateLiveHpBars);
-    shieldInput?.addEventListener("input", updateLiveHpBars);
-    soulDamageInput?.addEventListener("input", updateLiveHpBars);
+    for (const inputEl of [hpInput, hpMaxInput, shieldInput, soulDamageInput]) {
+      if (inputEl && !inputEl.dataset.essenceHpBarBound) {
+        inputEl.dataset.essenceHpBarBound = "true";
+        inputEl.addEventListener("input", updateLiveHpBars);
+      }
+    }
 
     // Expandable Action and Feature Rows
     const rows = this.element.querySelectorAll(".npc-action-card, .npc-feature-card, .npc-spell-card, .npc-reaction-card");
     rows.forEach(row => {
+      if (row.dataset.essenceBound) return;
+      row.dataset.essenceBound = "true";
       row.addEventListener("click", (e) => {
         if (e.target.closest("button, input, select, textarea, a, .action-img, .feature-img, .spell-img, .reaction-img, [data-action='viewDoc'], [data-action='deleteDoc'], [data-action='postItemToChat'], [data-action='postSpellToChat'], [data-action='rollAttack'], [data-action='rollDamage'], [data-action='rollSpell']")) {
           return;

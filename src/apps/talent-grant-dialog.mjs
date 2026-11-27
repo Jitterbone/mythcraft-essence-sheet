@@ -64,6 +64,7 @@ export default class TalentGrantDialog extends HandlebarsApplicationMixin(Applic
     this._collapsedSpotlight = false;
     this._searchQuery = "";
 
+    this._resolved = false;
     this._resolve = options.resolve || (() => {});
   }
 
@@ -192,7 +193,7 @@ export default class TalentGrantDialog extends HandlebarsApplicationMixin(Applic
         else rawEntries.push({ name: opt, stack: this.track, prereq: "" });
       }
     } else {
-      const cleanTrack = String(this.track || "").toLowerCase();
+      const cleanTrack = String(this.track || "").toLowerCase().replace(/\s+(?:track|stack|talents?)$/i, "").trim();
       const isMagicDiscipline = /arcane|divine|occult|primal|psionic/.test(cleanTrack);
 
       for (const entry of Object.values(TALENT_LIBRARY)) {
@@ -246,7 +247,15 @@ export default class TalentGrantDialog extends HandlebarsApplicationMixin(Applic
           continue;
         }
 
-        if (entry.stack && cleanTrack.includes(entry.stack.toLowerCase())) {
+        const entryStackClean = String(entry.stack || "").toLowerCase().replace(/\s+(?:track|stack|talents?)$/i, "").trim();
+        const entryClassClean = String(entry.class || "").toLowerCase().replace(/\s+(?:track|stack|talents?)$/i, "").trim();
+
+        if (cleanTrack && entryStackClean && (cleanTrack.includes(entryStackClean) || entryStackClean.includes(cleanTrack))) {
+          rawEntries.push(entry);
+          continue;
+        }
+
+        if (cleanTrack && entryClassClean && (cleanTrack === entryClassClean || cleanTrack.includes(entryClassClean))) {
           rawEntries.push(entry);
           continue;
         }
@@ -387,9 +396,10 @@ export default class TalentGrantDialog extends HandlebarsApplicationMixin(Applic
     }
 
     let enrichedDesc = rawDesc || "";
-    if (enrichedDesc && globalThis.TextEditor?.enrichHTML) {
+    const textEditor = foundry.applications?.ux?.TextEditor?.implementation ?? globalThis.TextEditor;
+    if (enrichedDesc && typeof textEditor?.enrichHTML === "function") {
       try {
-        enrichedDesc = await TextEditor.enrichHTML(enrichedDesc, { async: true, rollData: this.actor?.getRollData?.() });
+        enrichedDesc = await textEditor.enrichHTML(enrichedDesc, { rollData: this.actor?.getRollData?.() });
       } catch (_) {}
     }
 
@@ -404,11 +414,13 @@ export default class TalentGrantDialog extends HandlebarsApplicationMixin(Applic
 
   static async #onAcceptGrant(event, target) {
     const activeName = this.selectedAlternative || this.talentName;
+    this._resolved = true;
     this._resolve({ accepted: true, selectedTalentName: activeName });
     await this.close();
   }
 
   static async #onDeclineGrant(event, target) {
+    this._resolved = true;
     this._resolve({ accepted: false });
     await this.close();
   }
@@ -416,8 +428,18 @@ export default class TalentGrantDialog extends HandlebarsApplicationMixin(Applic
   static async #onConfirmPicks(event, target) {
     const selected = Array.from(this._selectedNames);
     if (selected.length === 0) return;
+    this._resolved = true;
     this._resolve({ accepted: true, selectedTalents: selected });
     await this.close();
+  }
+
+  /** @inheritdoc */
+  _onClose(options) {
+    super._onClose?.(options);
+    if (!this._resolved) {
+      this._resolved = true;
+      this._resolve({ accepted: false });
+    }
   }
 
   static #onToggleCandidate(event, target) {
@@ -515,7 +537,7 @@ export default class TalentGrantDialog extends HandlebarsApplicationMixin(Applic
         alternatives: grantInfo.alternatives || [],
         resolve,
       });
-      dialog.render(true);
+      dialog.render({ force: true });
     });
   }
 
@@ -537,7 +559,7 @@ export default class TalentGrantDialog extends HandlebarsApplicationMixin(Applic
         optionsList: pickInfo.options || [],
         resolve,
       });
-      dialog.render(true);
+      dialog.render({ force: true });
     });
   }
 
@@ -571,7 +593,7 @@ export default class TalentGrantDialog extends HandlebarsApplicationMixin(Applic
         const res = await TalentGrantDialog.promptGrant(actor, parentItem, grant);
         if (res?.accepted && res.selectedTalentName) {
           const normSelected = normalizeTalentName(res.selectedTalentName);
-          let childDoc = (actor.items || []).find(i => normalizeTalentName(i.name) === normSelected);
+          let childDoc = (actor.items || []).find(i => (i.type === "talent" || i.type === "feature") && normalizeTalentName(i.name) === normSelected);
           if (childDoc) {
             // Already owned on sheet: link existing item
             await childDoc.update({
@@ -613,7 +635,7 @@ export default class TalentGrantDialog extends HandlebarsApplicationMixin(Applic
           const linkedDocs = [];
           for (const talentName of res.selectedTalents) {
             const normSelected = normalizeTalentName(talentName);
-            const existingDoc = (actor.items || []).find(i => normalizeTalentName(i.name) === normSelected);
+            const existingDoc = (actor.items || []).find(i => (i.type === "talent" || i.type === "feature") && normalizeTalentName(i.name) === normSelected);
             if (existingDoc) {
               await existingDoc.update({
                 [`flags.${MODULE_ID}.parentTalentId`]: parentItem.id,
@@ -730,9 +752,6 @@ export function isTalentGrantFullySatisfied(actor, parentItem) {
   if (!actor || !parentItem) return true;
   const grants = getTalentGrantsAndPicks(parentItem);
   if (!grants || grants.length === 0) return true;
-
-  const existingGrantedNames = Array.from(parentItem.flags?.[MODULE_ID]?.grantedTalentNames || []);
-  if (existingGrantedNames.length > 0) return true;
 
   const actorTalents = (actor.items || []).filter(i => i.type === "talent" || i.type === "feature");
   const actorNorms = new Set(actorTalents.map(t => normalizeTalentName(t.name)));

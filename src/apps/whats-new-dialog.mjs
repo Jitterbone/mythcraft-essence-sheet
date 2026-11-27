@@ -119,7 +119,9 @@ export default class WhatsNewDialog extends HandlebarsApplicationMixin(Applicati
       globalThis.localStorage?.setItem("mythcraft_whats_new_ack", WhatsNewDialog.WHATS_NEW_VERSION);
     } catch (_) {}
     this._acknowledged = true;
-    ui.notifications?.info("Talent automation remains disabled. You can enable it anytime in Game Settings -> Module Settings.");
+    if (game.user?.isGM) {
+      ui.notifications?.info("Talent automation remains disabled. You can enable it anytime in Game Settings -> Module Settings.");
+    }
     await this.close();
   }
 
@@ -137,6 +139,7 @@ export default class WhatsNewDialog extends HandlebarsApplicationMixin(Applicati
    * External link action for GitHub Issues
    */
   static #onOpenGithub(event, target) {
+    event.preventDefault();
     window.open("https://github.com/Jitterbone/mythcraft-essence-sheet/issues", "_blank", "noopener,noreferrer");
   }
 

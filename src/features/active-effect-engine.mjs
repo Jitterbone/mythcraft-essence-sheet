@@ -36,6 +36,27 @@ export const AE_MODES = {
   OVERRIDE: 5,
 };
 
+const CHANGE_TYPE_TO_MODE = {
+  custom: AE_MODES.CUSTOM,
+  multiply: AE_MODES.MULTIPLY,
+  add: AE_MODES.ADD,
+  downgrade: AE_MODES.DOWNGRADE,
+  upgrade: AE_MODES.UPGRADE,
+  override: AE_MODES.OVERRIDE,
+};
+
+/**
+ * Resolves an ActiveEffect change mode from Foundry v14 string `change.type`
+ * or legacy numeric `change.mode`.
+ */
+export function resolveChangeMode(change) {
+  const rawType = typeof change?.type === "string" ? change.type.toLowerCase() : null;
+  if (rawType && rawType in CHANGE_TYPE_TO_MODE) {
+    return CHANGE_TYPE_TO_MODE[rawType];
+  }
+  return Number(change?.mode ?? AE_MODES.ADD);
+}
+
 export const EFFECT_MODES = AE_MODES;
 
 export const AE_MODE_LABELS = {
@@ -1961,7 +1982,7 @@ export function findCatalogEntryByKey(key, doc = null) {
 export function summarizeEffectChange(change, doc = null) {
   if (!change || !change.key) return null;
   const entry = findCatalogEntryByKey(change.key, doc);
-  const mode = Number(change.mode ?? AE_MODES.ADD);
+  const mode = resolveChangeMode(change);
   const rawVal = String(change.value ?? "").trim();
 
   const label = entry ? entry.shortLabel : change.key.replace(/^system\./, "").replace(/^flags\.mythcraft-essence-sheet\./, "");
@@ -2072,10 +2093,18 @@ export function isItemEffectRequirementMet(item, effect) {
  * Returns all ActiveEffect documents on an Actor (both direct `actor.effects`
  * and transferred `item.effects` across `actor.items`) with metadata for UI display.
  */
-export function getAllActorEffectsWithMeta(actor) {
+export function getAllActorEffectsWithMeta(actor, { includeSummaries = true } = {}) {
   if (!actor) return [];
   const results = [];
   const seenIds = new Set();
+  const fromUuidSyncFn = globalThis.foundry?.utils?.fromUuidSync ?? globalThis.fromUuidSync;
+
+  let talentAutomationEnabled = false;
+  try {
+    talentAutomationEnabled = Boolean(globalThis.game?.settings?.get(MODULE_ID, "talentAutomation"));
+  } catch (_) {
+    talentAutomationEnabled = false;
+  }
 
   const getDocList = (coll) => {
     if (!coll) return [];
@@ -2095,7 +2124,7 @@ export function getAllActorEffectsWithMeta(actor) {
   for (const effect of getDocList(actor.effects)) {
     if (!effect || !effect.id) continue;
     seenIds.add(effect.id);
-    const summaries = summarizeActiveEffect(effect, actor);
+    const summaries = includeSummaries ? summarizeActiveEffect(effect, actor) : [];
     const isTemporary = Boolean(
       effect.isTemporary ||
       Number(effect.duration?.rounds) > 0 ||
@@ -2109,9 +2138,9 @@ export function getAllActorEffectsWithMeta(actor) {
       if (match && actor.items?.get) {
         parentItem = actor.items.get(match[1]);
       }
-      if (!parentItem && typeof globalThis.fromUuidSync === "function") {
+      if (!parentItem && typeof fromUuidSyncFn === "function") {
         try {
-          const doc = globalThis.fromUuidSync(effect.origin);
+          const doc = fromUuidSyncFn(effect.origin);
           if (doc?.documentName === "Item") parentItem = doc;
           else if (doc?.parent?.documentName === "Item") parentItem = doc.parent;
         } catch (_) {}
@@ -2146,7 +2175,7 @@ export function getAllActorEffectsWithMeta(actor) {
       isRequirementMet: true,
       isEffectivelyActive: !effect.disabled,
       summaries,
-      summaryText: summaries.map(s => s.text).join(" • ") || "No automated modifiers",
+      summaryText: includeSummaries ? (summaries.map(s => s.text).join(" • ") || "No automated modifiers") : "",
     });
   }
 
@@ -2167,7 +2196,7 @@ export function getAllActorEffectsWithMeta(actor) {
         effFlags.activationRequirement ||
         "always";
       const reqMet = isItemEffectRequirementMet(item, effect);
-      const summaries = summarizeActiveEffect(effect, actor);
+      const summaries = includeSummaries ? summarizeActiveEffect(effect, actor) : [];
       const isTemporary = Boolean(
         effect.isTemporary ||
         Number(effect.duration?.rounds) > 0 ||
@@ -2175,13 +2204,7 @@ export function getAllActorEffectsWithMeta(actor) {
         Number(effect.duration?.seconds) > 0
       );
 
-      const isCanonicalTalent = Boolean(effFlags.isCanonicalTalentEffect || effFlags.canonicalTalentId);
-      let talentAutomationEnabled = false;
-      try {
-        talentAutomationEnabled = Boolean(globalThis.game?.settings?.get(MODULE_ID, "talentAutomation"));
-      } catch (_) {
-        talentAutomationEnabled = false;
-      }
+      const isCanonicalTalent = !effFlags.isSkillAllocationEffect && Boolean(effFlags.isCanonicalTalentEffect || effFlags.canonicalTalentId);
 
       // An item effect is active only if:
       // 1) It is not disabled on the document
@@ -2192,9 +2215,11 @@ export function getAllActorEffectsWithMeta(actor) {
         effectiveDisabled = true;
       }
 
-      const summaryText = (isCanonicalTalent && !talentAutomationEnabled)
-        ? "(Talent Automation Disabled in Settings)"
-        : (summaries.map(s => s.text).join(" • ") || "No automated modifiers");
+      const summaryText = !includeSummaries
+        ? ""
+        : ((isCanonicalTalent && !talentAutomationEnabled)
+          ? "(Talent Automation Disabled in Settings)"
+          : (summaries.map(s => s.text).join(" • ") || "No automated modifiers"));
 
       results.push({
         effect,
@@ -2213,7 +2238,7 @@ export function getAllActorEffectsWithMeta(actor) {
         activationRequirement: req,
         itemRequirement: req,
         isConditionalTalent: Boolean(effFlags.isConditionalTalent || req === "conditional"),
-        conditionHint: String(effFlags.conditionHint || ""),
+        conditionHint: String(effFlags.conditionHint || effFlags.conditionalNote || ""),
         isRequirementMet: reqMet && !(isCanonicalTalent && !talentAutomationEnabled),
         isEffectivelyActive: !effectiveDisabled,
         summaries,
@@ -2403,8 +2428,13 @@ export function getActorActiveEffectBonuses(actor) {
 
   if (!actor) return bonuses;
 
-  const allMeta = getAllActorEffectsWithMeta(actor);
+  const allMeta = getAllActorEffectsWithMeta(actor, { includeSummaries: false });
   const flagPrefix = `flags.${MODULE_ID}.`;
+  const fromUuidSyncFn = globalThis.foundry?.utils?.fromUuidSync ?? globalThis.fromUuidSync;
+  let talentAutomationEnabled = false;
+  try {
+    talentAutomationEnabled = Boolean(globalThis.game?.settings?.get(MODULE_ID, "talentAutomation"));
+  } catch (_) {}
 
   const addDamageTerm = (rawVal, mode, targetType) => {
     const str = String(rawVal ?? "").trim();
@@ -2425,9 +2455,9 @@ export function getActorActiveEffectBonuses(actor) {
   const resolveEffectSourceName = (meta, effect) => {
     let src = meta.parentItem?.name || meta.sourceLabel;
     if (src === "Character Sheet") src = "";
-    if (!src && effect.origin && typeof globalThis.fromUuidSync === "function") {
+    if (!src && effect.origin && typeof fromUuidSyncFn === "function") {
       try {
-        const originDoc = globalThis.fromUuidSync(effect.origin);
+        const originDoc = fromUuidSyncFn(effect.origin);
         if (originDoc?.name) src = originDoc.name;
         else if (originDoc?.parent?.name) src = originDoc.parent.name;
       } catch (_) {}
@@ -2449,21 +2479,14 @@ export function getActorActiveEffectBonuses(actor) {
     const effFlags = effect.flags?.[MODULE_ID] || {};
     const isSkillAllocation = Boolean(effFlags.isSkillAllocationEffect);
     const isCanonicalTalent = Boolean(effFlags.isCanonicalTalentEffect || effFlags.canonicalTalentId);
-    if (isCanonicalTalent && !isSkillAllocation) {
-      let talentAutomationEnabled = false;
-      try {
-        talentAutomationEnabled = Boolean(globalThis.game?.settings?.get(MODULE_ID, "talentAutomation"));
-      } catch (_) {}
-      if (!talentAutomationEnabled) continue;
+    if (isCanonicalTalent && !isSkillAllocation && !talentAutomationEnabled) {
+      continue;
     }
     const changes = Array.isArray(effect.changes) ? effect.changes : [];
 
     for (const ch of changes) {
       const key = String(ch.key || "").trim();
-      const rawType = typeof ch.type === "string" ? ch.type.toLowerCase() : null;
-      const mode = rawType
-        ? ({ custom: AE_MODES.CUSTOM, multiply: AE_MODES.MULTIPLY, add: AE_MODES.ADD, downgrade: AE_MODES.DOWNGRADE, upgrade: AE_MODES.UPGRADE, override: AE_MODES.OVERRIDE }[rawType] ?? AE_MODES.ADD)
-        : Number(ch.mode ?? AE_MODES.ADD);
+      const mode = resolveChangeMode(ch);
       const rawVal = ch.value;
       const numVal = evaluateEffectFormulaValue(rawVal, actor);
       const isFormulaString = typeof rawVal === "string" && /@/.test(rawVal);
@@ -2564,12 +2587,13 @@ export function getActorActiveEffectBonuses(actor) {
           else if (mode === AE_MODES.ADD) bonuses.directDefenses[defKey] += numVal;
         }
       }
-      else if (key.startsWith("system.bonuses.")) {
+      else if (
+        key.startsWith("system.bonuses.") &&
+        key.slice("system.bonuses.".length).toLowerCase() in bonuses.formulaDefenseBonuses
+      ) {
         const subKey = key.slice("system.bonuses.".length).toLowerCase();
-        if (subKey in bonuses.formulaDefenseBonuses && isFormulaString && mode === AE_MODES.ADD) {
+        if (isFormulaString && mode === AE_MODES.ADD) {
           bonuses.formulaDefenseBonuses[subKey] += numVal;
-        } else if (subKey === "rolls.all" && mode === AE_MODES.ADD) {
-          bonuses.rollsAllDelta += numVal;
         }
       }
       else if (key === `${flagPrefix}bonuses.defenses.all`) {
@@ -2864,6 +2888,9 @@ export function getWeaponFilteredApcReduction(weapon, aeBonuses) {
   if (byTag.dualWield && (/dual|two[-\s]?weapon|off[-\s]?hand/i.test(combined) || weapon.flags?.[MODULE_ID]?.offHand)) {
     reduction += byTag.dualWield;
   }
+  if (byTag.improvised && (/improvis/i.test(combined) || weapon.flags?.[MODULE_ID]?.improvised)) {
+    reduction += byTag.improvised;
+  }
 
   const byName = aeBonuses.reduceWeaponApcByName || {};
   for (const [wKey, val] of Object.entries(byName)) {
@@ -2977,7 +3004,7 @@ export async function syncActorTalentActiveEffects(actor, { notify = false, over
       const canonicalEffectIds = [];
       for (const eff of (item.effects || [])) {
         const f = eff.flags?.[MODULE_ID] || {};
-        if (f.isCanonicalTalentEffect || f.canonicalTalentId) {
+        if (!f.isSkillAllocationEffect && (f.isCanonicalTalentEffect || f.canonicalTalentId)) {
           canonicalEffectIds.push(eff.id);
         }
       }
@@ -3025,7 +3052,7 @@ export async function syncActorTalentActiveEffects(actor, { notify = false, over
 
     const existingEffects = Array.from(item.effects || []);
     const existingCanonical = existingEffects.filter(
-      e => e.flags?.[MODULE_ID]?.isCanonicalTalentEffect || e.flags?.[MODULE_ID]?.canonicalTalentId === entry.id
+      e => !e.flags?.[MODULE_ID]?.isSkillAllocationEffect && (e.flags?.[MODULE_ID]?.isCanonicalTalentEffect || e.flags?.[MODULE_ID]?.canonicalTalentId === entry.id)
     );
 
     if (existingCanonical.length > 0 && !overwriteCanonical) {
@@ -3090,7 +3117,7 @@ export function initActiveEffectEngine() {
 
       const existingEffects = Array.isArray(data?.effects) ? data.effects : Array.from(item.effects || []);
       const hasCanonical = existingEffects.some(
-        e => e?.flags?.[MODULE_ID]?.isCanonicalTalentEffect || e?.flags?.[MODULE_ID]?.canonicalTalentId === entry.id
+        e => !e?.flags?.[MODULE_ID]?.isSkillAllocationEffect && (e?.flags?.[MODULE_ID]?.isCanonicalTalentEffect || e?.flags?.[MODULE_ID]?.canonicalTalentId === entry.id)
       );
 
       // Only attach canonical ActiveEffects if talentAutomation is enabled in settings
@@ -3177,6 +3204,52 @@ export function initActiveEffectEngine() {
       } catch (err) {
         console.warn(`${MODULE_ID} | Failed to sync item effect activation requirements:`, err);
       }
+    }
+  });
+
+  // 3. Clean up bidirectional granted-talent parent/child flags when a parent or granted child talent is deleted
+  Hooks.on("deleteItem", async (item, options, userId) => {
+    try {
+      if (userId !== globalThis.game?.user?.id) return;
+      const actor = item?.parent;
+      if (!actor || actor.documentName !== "Actor") return;
+      if (item.type !== "talent" && item.type !== "feature") return;
+
+      const itemFlags = item.flags?.[MODULE_ID] || {};
+
+      // A. Deleted item was a granted child talent -> remove its name from its parent's grantedTalentNames
+      if (itemFlags.parentTalentId) {
+        const parentItem = actor.items?.get(itemFlags.parentTalentId);
+        if (parentItem) {
+          const existing = Array.from(parentItem.flags?.[MODULE_ID]?.grantedTalentNames || []);
+          const deletedNameLower = String(item.name || "").trim().toLowerCase();
+          const filtered = existing.filter(n => String(n || "").trim().toLowerCase() !== deletedNameLower);
+          if (filtered.length !== existing.length) {
+            await parentItem.update({
+              [`flags.${MODULE_ID}.grantedTalentNames`]: filtered,
+            });
+          }
+        }
+      }
+
+      // B. Deleted item was a parent talent -> clear parent linking flags on any granted child talents
+      const childUpdates = [];
+      for (const other of (actor.items || [])) {
+        if (!other || other.id === item.id) continue;
+        if (other.flags?.[MODULE_ID]?.parentTalentId === item.id) {
+          childUpdates.push({
+            _id: other.id,
+            [`flags.${MODULE_ID}.-=parentTalentId`]: null,
+            [`flags.${MODULE_ID}.-=parentTalentName`]: null,
+            [`flags.${MODULE_ID}.-=isGrantedTalent`]: null,
+          });
+        }
+      }
+      if (childUpdates.length > 0) {
+        await actor.updateEmbeddedDocuments("Item", childUpdates);
+      }
+    } catch (err) {
+      console.warn(`${MODULE_ID} | deleteItem granted-talent flag cleanup warning:`, err);
     }
   });
 }
@@ -3449,14 +3522,14 @@ export function previewLegacyActorAeAdjustment(actor) {
     for (const effect of toDocArray(item.effects)) {
       if (!effect) continue;
       const effFlags = effect.flags?.[MODULE_ID] || {};
-      const isLibraryEffect = Boolean(effFlags.isCanonicalTalentEffect || effFlags.canonicalTalentId);
+      const isLibraryEffect = !effFlags.isSkillAllocationEffect && Boolean(effFlags.isCanonicalTalentEffect || effFlags.canonicalTalentId);
       if (!isLibraryEffect) continue;
       if (effect.disabled || !isItemEffectRequirementMet(item, effect)) continue;
 
       result.libraryEffectCount += 1;
       const changes = Array.isArray(effect.changes) ? effect.changes : [];
       for (const ch of changes) {
-        const mode = Number(ch.mode ?? AE_MODES.ADD);
+        const mode = resolveChangeMode(ch);
         if (mode !== AE_MODES.ADD) continue;
         const mapped = mapCanonicalEffectKeyToBaseField(String(ch.key || "").trim());
         if (!mapped) continue;

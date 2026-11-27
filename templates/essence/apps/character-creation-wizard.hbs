@@ -1101,6 +1101,87 @@
                           {{/if}}
                         </div>
 
+                        {{#if hasRank1ProfessionPaths}}
+                          <div class="profession-paths-box" style="margin-top: 10px;">
+                            <div class="choice-skills-header-row">
+                              <h6 class="box-sub"><i class="fas fa-code-branch"></i> Choose Rank 1 Specialization Path <span class="required-indicator">* Required</span></h6>
+                              {{#if selectedProfessionPath}}
+                                <span class="used-pill complete"><i class="fas fa-check"></i> {{selectedProfessionPath.name}}</span>
+                              {{else}}
+                                <span class="used-pill pending">Select 1 Path</span>
+                              {{/if}}
+                            </div>
+                            <div class="profession-paths-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin-top: 6px;">
+                              {{#each parsedProfession.paths as |path|}}
+                                <div class="bops-item-card profession-path-card {{#if (eq ../data.selectedProfessionPathId path.id)}}selected{{/if}}"
+                                     data-action="selectProfessionPath"
+                                     data-path-id="{{path.id}}"
+                                     style="cursor: pointer; padding: 10px;">
+                                  <div class="bops-item-info">
+                                    <div class="bops-card-title-row">
+                                      <h5>{{path.name}}</h5>
+                                      {{#if (eq ../data.selectedProfessionPathId path.id)}}
+                                        <span class="selected-pill-badge"><i class="fas fa-circle-check"></i> Selected</span>
+                                      {{/if}}
+                                    </div>
+                                    <p style="margin: 4px 0 0; font-size: 12px; opacity: 0.9;">{{path.summary}}</p>
+                                  </div>
+                                </div>
+                              {{/each}}
+                            </div>
+
+                            {{#if selectedProfessionPath}}
+                              <div class="selected-path-details" style="margin-top: 10px;">
+                                {{#if selectedProfessionPath.ranks.length}}
+                                  <div class="profession-path-ranks" style="margin-bottom: 8px;">
+                                    <h6 class="box-sub"><i class="fas fa-stairs"></i> {{selectedProfessionPath.name}} Progression (Ranks 1–5):</h6>
+                                    <ul style="margin: 4px 0 0 18px; padding: 0; font-size: 12px;">
+                                      {{#each selectedProfessionPath.ranks as |r|}}
+                                        <li style="margin-bottom: 4px;"><strong>Rank {{r.rank}}:</strong> {{r.text}}</li>
+                                      {{/each}}
+                                    </ul>
+                                  </div>
+                                {{/if}}
+
+                                {{#if selectedProfessionPath.fixedSkills.length}}
+                                  <div class="fixed-skills-row" style="margin-bottom: 8px;">
+                                    {{#each selectedProfessionPath.fixedSkills as |fsk|}}
+                                      <span class="prof-skill-pill fixed"><i class="fas fa-plus"></i> {{fsk.value}} {{fsk.name}} ({{../selectedProfessionPath.name}})</span>
+                                    {{/each}}
+                                  </div>
+                                {{/if}}
+
+                                {{#if selectedProfessionPath.bonusSkillChoice}}
+                                  <div class="choice-skills-header-row">
+                                    <h6 class="box-sub"><i class="fas fa-hand-pointer"></i> {{selectedProfessionPath.bonusSkillChoice.label}} (+{{selectedProfessionPath.bonusSkillChoice.value}}):</h6>
+                                    <span class="used-pill {{#if (eq data.selectedProfessionPathSkills.length selectedProfessionPath.bonusSkillChoice.count)}}complete{{else}}pending{{/if}}">
+                                      Selected: {{data.selectedProfessionPathSkills.length}} / {{selectedProfessionPath.bonusSkillChoice.count}}
+                                    </span>
+                                  </div>
+                                  <div class="choice-skills-wrap">
+                                    {{#each selectedProfessionPath.bonusSkillChoice.options as |opt|}}
+                                      <label class="choice-skill-toggle {{#if (includes ../data.selectedProfessionPathSkills opt)}}checked{{/if}}">
+                                        <input type="checkbox" data-action="toggleProfessionPathSkill" data-skill="{{opt}}"
+                                               {{#if (includes ../data.selectedProfessionPathSkills opt)}}checked{{/if}} />
+                                        <i class="fas {{#if (includes ../data.selectedProfessionPathSkills opt)}}fa-check-square{{else}}fa-square{{/if}}"></i>
+                                        <span>+{{../selectedProfessionPath.bonusSkillChoice.value}} {{opt}}</span>
+                                      </label>
+                                    {{/each}}
+                                  </div>
+                                {{/if}}
+                              </div>
+                            {{/if}}
+                          </div>
+                        {{else if hasFutureProfessionPaths}}
+                          <div class="profession-future-paths-note" style="margin-top: 8px; padding: 8px 10px; border-radius: 6px; background: rgba(148, 163, 184, 0.1); font-size: 12px;">
+                            <i class="fas fa-code-branch"></i>
+                            <strong>Rank {{parsedProfession.pathSelectionRank}} Specialization Paths:</strong>
+                            {{#each parsedProfession.paths as |path|}}
+                              <span title="{{path.summary}}">{{path.name}}</span>{{#unless @last}} &bull; {{/unless}}
+                            {{/each}}
+                          </div>
+                        {{/if}}
+
                         <div class="prof-skills-box">
                           <h6 class="box-sub"><i class="fas fa-book"></i> Automatic Profession Skills:</h6>
                           <div class="fixed-skills-row">
@@ -1241,6 +1322,87 @@
                           {{/each}}
                         {{/if}}
                       </div>
+
+                      {{#if hasRank1ProfessionPaths2}}
+                        <div class="profession-paths-box" style="margin-top: 10px;">
+                          <div class="choice-skills-header-row">
+                            <h6 class="box-sub"><i class="fas fa-code-branch"></i> Choose Rank 1 Specialization Path <span class="required-indicator">* Required</span></h6>
+                            {{#if selectedProfessionPath2}}
+                              <span class="used-pill complete"><i class="fas fa-check"></i> {{selectedProfessionPath2.name}}</span>
+                            {{else}}
+                              <span class="used-pill pending">Select 1 Path</span>
+                            {{/if}}
+                          </div>
+                          <div class="profession-paths-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin-top: 6px;">
+                            {{#each parsedProfession2.paths as |path|}}
+                              <div class="bops-item-card profession-path-card {{#if (eq ../data.selectedProfessionPathId2 path.id)}}selected{{/if}}"
+                                   data-action="selectProfessionPath2"
+                                   data-path-id="{{path.id}}"
+                                   style="cursor: pointer; padding: 10px;">
+                                <div class="bops-item-info">
+                                  <div class="bops-card-title-row">
+                                    <h5>{{path.name}}</h5>
+                                    {{#if (eq ../data.selectedProfessionPathId2 path.id)}}
+                                      <span class="selected-pill-badge"><i class="fas fa-circle-check"></i> Selected</span>
+                                    {{/if}}
+                                  </div>
+                                  <p style="margin: 4px 0 0; font-size: 12px; opacity: 0.9;">{{path.summary}}</p>
+                                </div>
+                              </div>
+                            {{/each}}
+                          </div>
+
+                          {{#if selectedProfessionPath2}}
+                            <div class="selected-path-details" style="margin-top: 10px;">
+                              {{#if selectedProfessionPath2.ranks.length}}
+                                <div class="profession-path-ranks" style="margin-bottom: 8px;">
+                                  <h6 class="box-sub"><i class="fas fa-stairs"></i> {{selectedProfessionPath2.name}} Progression (Ranks 1–5):</h6>
+                                  <ul style="margin: 4px 0 0 18px; padding: 0; font-size: 12px;">
+                                    {{#each selectedProfessionPath2.ranks as |r|}}
+                                      <li style="margin-bottom: 4px;"><strong>Rank {{r.rank}}:</strong> {{r.text}}</li>
+                                    {{/each}}
+                                  </ul>
+                                </div>
+                              {{/if}}
+
+                              {{#if selectedProfessionPath2.fixedSkills.length}}
+                                <div class="fixed-skills-row" style="margin-bottom: 8px;">
+                                  {{#each selectedProfessionPath2.fixedSkills as |fsk|}}
+                                    <span class="prof-skill-pill fixed"><i class="fas fa-plus"></i> {{fsk.value}} {{fsk.name}} ({{../selectedProfessionPath2.name}})</span>
+                                  {{/each}}
+                                </div>
+                              {{/if}}
+
+                              {{#if selectedProfessionPath2.bonusSkillChoice}}
+                                <div class="choice-skills-header-row">
+                                  <h6 class="box-sub"><i class="fas fa-hand-pointer"></i> {{selectedProfessionPath2.bonusSkillChoice.label}} (+{{selectedProfessionPath2.bonusSkillChoice.value}}):</h6>
+                                  <span class="used-pill {{#if (eq data.selectedProfessionPathSkills2.length selectedProfessionPath2.bonusSkillChoice.count)}}complete{{else}}pending{{/if}}">
+                                    Selected: {{data.selectedProfessionPathSkills2.length}} / {{selectedProfessionPath2.bonusSkillChoice.count}}
+                                  </span>
+                                </div>
+                                <div class="choice-skills-wrap">
+                                  {{#each selectedProfessionPath2.bonusSkillChoice.options as |opt|}}
+                                    <label class="choice-skill-toggle {{#if (includes ../data.selectedProfessionPathSkills2 opt)}}checked{{/if}}">
+                                      <input type="checkbox" data-action="toggleProfessionPathSkill2" data-skill="{{opt}}"
+                                             {{#if (includes ../data.selectedProfessionPathSkills2 opt)}}checked{{/if}} />
+                                      <i class="fas {{#if (includes ../data.selectedProfessionPathSkills2 opt)}}fa-check-square{{else}}fa-square{{/if}}"></i>
+                                      <span>+{{../selectedProfessionPath2.bonusSkillChoice.value}} {{opt}}</span>
+                                    </label>
+                                  {{/each}}
+                                </div>
+                              {{/if}}
+                            </div>
+                          {{/if}}
+                        </div>
+                      {{else if hasFutureProfessionPaths2}}
+                        <div class="profession-future-paths-note" style="margin-top: 8px; padding: 8px 10px; border-radius: 6px; background: rgba(148, 163, 184, 0.1); font-size: 12px;">
+                          <i class="fas fa-code-branch"></i>
+                          <strong>Rank {{parsedProfession2.pathSelectionRank}} Specialization Paths:</strong>
+                          {{#each parsedProfession2.paths as |path|}}
+                            <span title="{{path.summary}}">{{path.name}}</span>{{#unless @last}} &bull; {{/unless}}
+                          {{/each}}
+                        </div>
+                      {{/if}}
 
                       <div class="prof-skills-box">
                         <h6 class="box-sub"><i class="fas fa-book"></i> Automatic Profession Skills:</h6>

@@ -1786,6 +1786,32 @@ export const PROFESSION_CANON_DATA = {
     },
     startingGearText: "backpack, scroll case, brigandine armor, tool or kit (1), clothes (noble), book of laws, gavel, parchment (10), inkpot, quill pen, flask, waterskin",
   },
+  "blacksmith": {
+    name: "Blacksmith",
+    tags: ["Mercantile", "Militant"],
+    description: "You work the forge with hammer and anvil, crafting and repairing weapons, armor, and ironwork with skilled hands and enduring strength.",
+    benefitTitle: "Craftsperson",
+    benefitSummary: "Rank 1: Repair a damaged weapon, shield, or armor set (1/Rest, 1 hour at a forge). Offer smithing services for 1 week to earn INT/Smithing check + 2d10 sc.",
+    fixedSkills: [{ name: "Smithing", value: 3 }],
+    choiceSkills: {
+      count: 3,
+      value: 1,
+      options: [
+        "applied force", "athletics",
+        "alchemy", "carpentry", "jeweling", "leatherworking", "masonry", "woodcarving",
+        "economics", "engineering", "military",
+        "appraising", "perceiving",
+        "forced march", "menacing",
+      ],
+    },
+    startingGearText: "backpack, smith's tools, leather apron, brigandine armor, hammer, tongs, clothes (simple), rations (3), waterskin",
+    pathSelectionRank: 3,
+    paths: [
+      { id: "weaponsmith", name: "Weaponsmith", summary: "Rank 3–5: Sharpen/reinforce weapons (+1/+2 damage), crafting discounts up to 50%, and forge a lifetime masterwork weapon." },
+      { id: "armorsmith", name: "Armorsmith", summary: "Rank 3–5: Reinforce armor (+1 AR, +1 defense at Rank 5), crafting discounts up to 50%, and reduce STR req or speed penalty." },
+      { id: "tradesmith", name: "Tradesmith", summary: "Rank 3–5: Commercial smithing with up to 75% material discounts, scaled weekly income (up to +15d10 sc), and local Goodwill." },
+    ],
+  },
   "charlatan": {
     name: "Charlatan",
     tags: ["Mercantile", "Underworld"],
@@ -1827,6 +1853,12 @@ export const PROFESSION_CANON_DATA = {
       ],
     },
     startingGearText: "backpack, scroll case, tool or kit (1), gambeson armor, quarterstaff, clothes (simple), clothes (fine), candles (10), religious icon, small collection of scrolls, incense, rations (2), waterskin",
+    pathSelectionRank: 2,
+    paths: [
+      { id: "preacher", name: "Preacher", summary: "Rank 2–5: Inspire congregations, spread your faith through sermons, and build public Goodwill." },
+      { id: "priest", name: "Priest", summary: "Rank 2–5: Lead temple rites, tend to the faithful, and hold formal clerical authority." },
+      { id: "theologian", name: "Theologian", summary: "Rank 2–5: Study sacred scripture, religious history, and esoteric doctrine." },
+    ],
   },
   "entertainer": {
     name: "Entertainer",
@@ -1847,7 +1879,52 @@ export const PROFESSION_CANON_DATA = {
         "disguising", "forging",
       ],
     },
-    startingGearText: "backpack, gambeson armor, tool or kit (1), clothes (fine), instruments (2), makeup (2), costumes/disguises (2), props",
+    startingGearText: "backpack, gambeson armor, tool or kit (1), clothes (fine), instruments (2), makeup (2), costumes/disguises (2), props such as juggling balls or a book of songs",
+    pathSelectionRank: 1,
+    paths: [
+      {
+        id: "artist",
+        name: "Artist",
+        summary: "Proficient in one artistic medium. Gain +3 Skill Points to one Crafting skill. Create one art piece weekly to sell for 1d10+20 sc.",
+        fixedSkills: [],
+        bonusSkillChoice: {
+          count: 1,
+          value: 3,
+          label: "Artistic Medium (Crafting Skill)",
+          options: [
+            "Alchemy", "Brewing", "Calligraphy", "Carpentry", "Cartography",
+            "Cobbling", "Cooking", "Glassblowing", "Jeweling", "Leatherworking",
+            "Masonry", "Painting", "Pottery", "Smithing", "Weaving", "Woodcarving",
+          ],
+        },
+        ranks: [
+          { rank: 1, text: "Proficient in one artistic medium of your choice. Gain +3 Skill Points to one Crafting skill. Every week you may create one art piece to sell for 1d10+20 sc." },
+          { rank: 2, text: "Choose a second artistic medium (+3 to a different Crafting skill). Given 1 hour in a friendly city, locate an artist's commune for free housing up to 1 week. Art pieces sell for 2d10+30 sc." },
+          { rank: 3, text: "Gain +3 to both your Rank 1 and Rank 2 skills. Art pieces sell for 4d10+60 sc." },
+          { rank: 4, text: "Specialize in one medium: gain +3 to either your Rank 1 or Rank 2 skill. Art pieces sell for 10d10+50 sc." },
+          { rank: 5, text: "Artistic master of your Rank 4 medium (skill bonus maximized to +20). Art pieces sell for 20d10+100 sc. Once in your lifetime, spend 4 weeks to create a legendary work worth 2d10+200 dc." },
+        ],
+      },
+      {
+        id: "performer",
+        name: "Performer",
+        summary: "Proficient in one form of physical expression. Gain +3 to Contorting, Dancing, Entertaining, Instrument, or Tumbling. Perform weekly for 1d10+5 sc plus free room and board.",
+        fixedSkills: [],
+        bonusSkillChoice: {
+          count: 1,
+          value: 3,
+          label: "Physical Expression Skill",
+          options: ["Contorting", "Dancing", "Entertaining", "Instrument", "Tumbling"],
+        },
+        ranks: [
+          { rank: 1, text: "Proficient in one form of physical expression. Gain +3 in Contorting, Dancing, Entertaining, Instrument, or Tumbling. Perform once per week in a local inn, tavern, or public space for 1d10+5 sc plus free room and board." },
+          { rank: 2, text: "Choose a second different skill from Contorting, Dancing, Entertaining, Instrument, or Tumbling (+3). Performances earn 2d10+10 sc per week plus free room and board." },
+          { rank: 3, text: "Gain a sponsor who can petition invitations to aristocratic or mercantile events (50% chance). Performances earn 4d10+20 sc per week." },
+          { rank: 4, text: "Invitation chance increases to 75%. Gain +3 to any check using your Rank 1 and Rank 2 skills. Performances earn 8d10+40 sc per week and +1 Goodwill." },
+          { rank: 5, text: "Celebrity in friendly settlements of your home region; attend aristocratic/mercantile events and secure audiences with NPCs of 4 or fewer profession ranks within 2 hours. Once per month, perform for +5 Goodwill and Charm ML 5 or lower attendees for 1 week. Earn 10d10+50 sc per week." },
+        ],
+      },
+    ],
   },
   "guard": {
     name: "Guard",
@@ -1959,6 +2036,13 @@ export const PROFESSION_CANON_DATA = {
       ],
     },
     startingGearText: "Satchel and saddlebags, brigandine armor, tool or kit (1), clothes (simple), hooded cloak, bedroll, mess kit, rations (7), tinderbox, torches (5), waterskin, 50 ft rope",
+    pathSelectionRank: 3,
+    paths: [
+      { id: "trader", name: "Trader", summary: "Rank 3–5: Specialize in caravan trade and cross-regional commerce." },
+      { id: "entertainer", name: "Entertainer", summary: "Rank 3–5: Share songs, stories, and performances across settlements." },
+      { id: "physician", name: "Physician", summary: "Rank 3–5: Provide field medicine and herbal remedies on the road." },
+      { id: "charlatan", name: "Charlatan", summary: "Rank 3–5: Leverage transient identity for cons and schemes between towns." },
+    ],
   },
   "physician": {
     name: "Physician",
@@ -1980,6 +2064,33 @@ export const PROFESSION_CANON_DATA = {
       ],
     },
     startingGearText: "belt pouch and satchel, gambeson armor, tool or kit (1), clothes (simple), bandages (10), medicine (basic), rations (3), lamp, flask of oil, medicinal tome, ink, quill, waterskin",
+    pathSelectionRank: 1,
+    paths: [
+      {
+        id: "apothecary",
+        name: "Apothecary",
+        fixedSkills: [{ name: "Nature", value: 3 }],
+        summary: "Gain +3 Nature and Herbalism (1/Rest): scrounge for medicinal flora/fauna outside urban areas via DC 15 AWR/Foraging, INT/Nature, or LUCK/Scavenging to gain 1 herbal tincture.",
+      },
+      {
+        id: "field-surgeon",
+        name: "Field Surgeon",
+        fixedSkills: [],
+        summary: "Specialize in emergency trauma care, battlefield triage, and rapid stabilization of severe physical injuries.",
+      },
+      {
+        id: "medical-doctor",
+        name: "Medical Doctor",
+        fixedSkills: [],
+        summary: "Specialize in clinical diagnosis and disease treatment. Given 2 days at a well-resourced medical facility, make a DC 15 INT/Medicine check to cure a common disease.",
+      },
+      {
+        id: "veterinarian",
+        name: "Veterinarian",
+        fixedSkills: [{ name: "Animal Handling", value: 3 }],
+        summary: "Gain +3 Animal Handling and specialize in treating beasts, monstrosities, and non-humanoid animal patients.",
+      },
+    ],
   },
   "pioneer": {
     name: "Pioneer",
@@ -2238,6 +2349,63 @@ export function parseProfessionData(item) {
       options: Array.from(new Set(validChoiceOptions)),
     },
     tenureUuids,
+    pathSelectionRank: canon?.pathSelectionRank ?? null,
+    paths: canon?.paths ? canon.paths.map(p => ({ ...p })) : [],
+  };
+}
+
+/**
+ * Builds a clean virtual Profession document from PROFESSION_CANON_DATA for professions
+ * not yet present in the world's BOPs compendium.
+ * @param {string} profKey
+ * @param {string} [itemType="profession"]
+ * @returns {object|null}
+ */
+export function buildCanonicalProfessionDoc(profKey, itemType = "profession") {
+  const key = String(profKey || "").toLowerCase().replace(/\s*profession$/i, "").trim();
+  const canon = PROFESSION_CANON_DATA[key];
+  if (!canon) return null;
+
+  const tagsLine = canon.tags?.length ? `<p><strong>Occupation Tags:</strong> ${canon.tags.join(", ")}</p>` : "";
+  const descLine = canon.description ? `<p>${canon.description}</p>` : "";
+  const benefitLine = canon.benefitSummary
+    ? `<p><strong>${canon.benefitTitle || "Profession Benefit"}:</strong> ${canon.benefitSummary}</p>`
+    : "";
+  const gearLine = canon.startingGearText
+    ? `<p><strong>Starting Equipment:</strong> ${canon.startingGearText}</p>`
+    : "";
+
+  const htmlDesc = `${tagsLine}${descLine}${benefitLine}${gearLine}`;
+  const img = "icons/svg/book.svg";
+  const tags = Array.isArray(canon.tags) ? [...canon.tags] : [];
+
+  return {
+    id: `canon-prof-${key}`,
+    _id: `canon-prof-${key}`,
+    name: canon.name,
+    type: itemType,
+    img,
+    system: {
+      description: { value: htmlDesc },
+      tags,
+    },
+    _isVirtualCanon: true,
+    toObject() {
+      return {
+        name: canon.name,
+        type: itemType,
+        img,
+        system: {
+          description: { value: htmlDesc },
+          tags: [...tags],
+        },
+        flags: {
+          "mythcraft-essence-sheet": {
+            canonicalProfessionKey: key,
+          },
+        },
+      };
+    },
   };
 }
 

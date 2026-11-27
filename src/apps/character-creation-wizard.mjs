@@ -17,6 +17,8 @@ import {
   calculateAttributePool,
   BACKGROUND_CANON_DATA,
   BACKGROUND_ENCOURAGED_PROFESSIONS,
+  PROFESSION_CANON_DATA,
+  buildCanonicalProfessionDoc,
   getBackgroundSkillCap,
   parseBackgroundData,
   parseProfessionData,
@@ -107,11 +109,15 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       selectedProfessionId: null,
       professionConfirmed: false,
       selectedProfessionSkills: [],
+      selectedProfessionPathId: null,
+      selectedProfessionPathSkills: [],
 
       // Knave background: second profession
       selectedProfessionId2: null,
       professionConfirmed2: false,
       selectedProfessionSkills2: [],
+      selectedProfessionPathId2: null,
+      selectedProfessionPathSkills2: [],
 
       // Step 5: Talents
       talents: [],
@@ -155,9 +161,13 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       selectProfession: this._onSelectProfession,
       confirmProfession: this._onConfirmProfession,
       toggleProfessionSkill: this._onToggleProfessionSkill,
+      selectProfessionPath: this._onSelectProfessionPath,
+      toggleProfessionPathSkill: this._onToggleProfessionPathSkill,
       selectProfession2: this._onSelectProfession2,
       confirmProfession2: this._onConfirmProfession2,
       toggleProfessionSkill2: this._onToggleProfessionSkill2,
+      selectProfessionPath2: this._onSelectProfessionPath2,
+      toggleProfessionPathSkill2: this._onToggleProfessionPathSkill2,
       selectTalent: this._onSelectTalent,
       toggleExtraTalent: this._onToggleExtraTalent,
       toggleSpell: this._onToggleSpell,
@@ -270,8 +280,21 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     this.data.professions = bopsDocs.filter(d => {
       const name = String(d.name || "").trim().toLowerCase();
       if (name.includes(": rank") || name.includes(" list") || name.includes("modifications")) return false;
-      return d.type === "profession" || d.system?.category === "profession" || name.endsWith(" profession") || isDocOfCategory(d, "profession");
-    }).sort((a, b) => a.name.localeCompare(b.name));
+      const profKey = name.replace(/\s*profession$/i, "").trim();
+      return d.type === "profession" || d.system?.category === "profession" || name.endsWith(" profession") || isDocOfCategory(d, "profession") || Boolean(PROFESSION_CANON_DATA[profKey]);
+    });
+
+    const existingProfKeys = new Set(
+      this.data.professions.map(p => String(p.name || "").trim().toLowerCase().replace(/\s*profession$/i, "").trim())
+    );
+    const fallbackType = this.data.professions[0]?.type || "profession";
+    for (const key of Object.keys(PROFESSION_CANON_DATA)) {
+      if (!existingProfKeys.has(key)) {
+        const virtualDoc = buildCanonicalProfessionDoc(key, fallbackType);
+        if (virtualDoc) this.data.professions.push(virtualDoc);
+      }
+    }
+    this.data.professions.sort((a, b) => a.name.localeCompare(b.name));
 
     // Partition magicDocs into talents and spells, and merge dedicated spell packs
     const magicTalents = [];
@@ -574,6 +597,9 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       ? (this.data.allBopsDocs || []).filter(item => String(item.name || "").toLowerCase().startsWith(`${selectedProfession.name.toLowerCase().replace(/ profession$/, "")}: rank 1`))
           .sort((a, b) => a.name.localeCompare(b.name))
       : [];
+    const hasRank1ProfessionPaths = Boolean(parsedProfession?.pathSelectionRank === 1 && parsedProfession?.paths?.length > 0);
+    const hasFutureProfessionPaths = Boolean(parsedProfession?.pathSelectionRank > 1 && parsedProfession?.paths?.length > 0);
+    const selectedProfessionPath = (parsedProfession?.paths || []).find(p => p.id === this.data.selectedProfessionPathId) || null;
 
     // Knave dual-profession: second profession
     const isDualProfession = Boolean(parsedBackground?.dualProfession);
@@ -597,6 +623,9 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       ? (this.data.allBopsDocs || []).filter(item => String(item.name || "").toLowerCase().startsWith(`${selectedProfession2.name.toLowerCase().replace(/ profession$/, "")}: rank 1`))
           .sort((a, b) => a.name.localeCompare(b.name))
       : [];
+    const hasRank1ProfessionPaths2 = Boolean(parsedProfession2?.pathSelectionRank === 1 && parsedProfession2?.paths?.length > 0);
+    const hasFutureProfessionPaths2 = Boolean(parsedProfession2?.pathSelectionRank > 1 && parsedProfession2?.paths?.length > 0);
+    const selectedProfessionPath2 = (parsedProfession2?.paths || []).find(p => p.id === this.data.selectedProfessionPathId2) || null;
 
     // Search filter helper
     const matchesSearch = (document, query) => {
@@ -972,12 +1001,18 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       selectedProfessionIsEncouraged,
       parsedProfession,
       professionRankItems,
+      hasRank1ProfessionPaths,
+      hasFutureProfessionPaths,
+      selectedProfessionPath,
       isDualProfession,
       availableProfessions2,
       selectedProfession2,
       selectedProfession2IsEncouraged,
       parsedProfession2,
       professionRankItems2,
+      hasRank1ProfessionPaths2,
+      hasFutureProfessionPaths2,
+      selectedProfessionPath2,
       selectedTalent,
       parsedTalent,
       talentGroups,
@@ -1340,6 +1375,17 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
         }
         const prof1 = this.data.professions.find(p => p.id === this.data.selectedProfessionId);
         const parsedProf1 = prof1 ? (prof1._cachedParsed || (prof1._cachedParsed = parseProfessionData(prof1))) : null;
+        if (parsedProf1?.pathSelectionRank === 1 && parsedProf1?.paths?.length) {
+          const selectedPath1 = parsedProf1.paths.find(p => p.id === this.data.selectedProfessionPathId);
+          if (!selectedPath1) {
+            ui.notifications.warn(`Please choose a Rank 1 specialization path for ${prof1.name} before proceeding.`);
+            return;
+          }
+          if (selectedPath1.bonusSkillChoice && (this.data.selectedProfessionPathSkills || []).length !== selectedPath1.bonusSkillChoice.count) {
+            ui.notifications.warn(`Please select ${selectedPath1.bonusSkillChoice.count} ${selectedPath1.bonusSkillChoice.label || "path bonus skill"} for ${selectedPath1.name} before proceeding.`);
+            return;
+          }
+        }
         const neededChoices1 = parsedProf1?.choiceSkills?.count ?? 0;
         if (neededChoices1 > 0 && (this.data.selectedProfessionSkills || []).length < neededChoices1) {
           ui.notifications.warn(`Please select ${neededChoices1} choice skill${neededChoices1 > 1 ? "s" : ""} for ${prof1.name} before proceeding.`);
@@ -1362,6 +1408,17 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
         }
         const prof2 = this.data.professions.find(p => p.id === this.data.selectedProfessionId2);
         const parsedProf2 = prof2 ? (prof2._cachedParsed || (prof2._cachedParsed = parseProfessionData(prof2))) : null;
+        if (parsedProf2?.pathSelectionRank === 1 && parsedProf2?.paths?.length) {
+          const selectedPath2 = parsedProf2.paths.find(p => p.id === this.data.selectedProfessionPathId2);
+          if (!selectedPath2) {
+            ui.notifications.warn(`Please choose a Rank 1 specialization path for ${prof2.name} before proceeding.`);
+            return;
+          }
+          if (selectedPath2.bonusSkillChoice && (this.data.selectedProfessionPathSkills2 || []).length !== selectedPath2.bonusSkillChoice.count) {
+            ui.notifications.warn(`Please select ${selectedPath2.bonusSkillChoice.count} ${selectedPath2.bonusSkillChoice.label || "path bonus skill"} for ${selectedPath2.name} before proceeding.`);
+            return;
+          }
+        }
         const neededChoices2 = parsedProf2?.choiceSkills?.count ?? 0;
         if (neededChoices2 > 0 && (this.data.selectedProfessionSkills2 || []).length < neededChoices2) {
           ui.notifications.warn(`Please select ${neededChoices2} choice skill${neededChoices2 > 1 ? "s" : ""} for ${prof2.name} before proceeding.`);
@@ -1552,9 +1609,13 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     this.data.selectedProfessionId = null;
     this.data.professionConfirmed = false;
     this.data.selectedProfessionSkills = [];
+    this.data.selectedProfessionPathId = null;
+    this.data.selectedProfessionPathSkills = [];
     this.data.selectedProfessionId2 = null;
     this.data.professionConfirmed2 = false;
     this.data.selectedProfessionSkills2 = [];
+    this.data.selectedProfessionPathId2 = null;
+    this.data.selectedProfessionPathSkills2 = [];
     this.render();
   }
 
@@ -1650,9 +1711,13 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       this.data.selectedProfessionId2 = null;
       this.data.professionConfirmed2 = false;
       this.data.selectedProfessionSkills2 = [];
+      this.data.selectedProfessionPathId2 = null;
+      this.data.selectedProfessionPathSkills2 = [];
     }
     if (cardId) this.data.expandedCardIds.add(cardId);
     this.data.selectedProfessionSkills = [];
+    this.data.selectedProfessionPathId = null;
+    this.data.selectedProfessionPathSkills = [];
     this.data.professionConfirmed = Boolean(profId);
     this._pendingPanSelector = ".profession-detail-subpanel";
     this.render();
@@ -1684,6 +1749,43 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     this.render();
   }
 
+  static _onSelectProfessionPath(event, target) {
+    const pathId = target.dataset.pathId || target.closest("[data-path-id]")?.dataset.pathId;
+    if (!pathId) return;
+    if (this.data.selectedProfessionPathId !== pathId) {
+      this.data.selectedProfessionPathSkills = [];
+    }
+    this.data.selectedProfessionPathId = pathId;
+    this.render();
+  }
+
+  static _onToggleProfessionPathSkill(event, target) {
+    const skillName = target.dataset.skill;
+    if (!skillName) return;
+    const prof = this.data.professions.find(p => p.id === this.data.selectedProfessionId);
+    const parsed = prof ? (prof._cachedParsed || (prof._cachedParsed = parseProfessionData(prof))) : null;
+    const selectedPath = (parsed?.paths || []).find(p => p.id === this.data.selectedProfessionPathId);
+    const maxChoices = selectedPath?.bonusSkillChoice?.count ?? 0;
+    if (maxChoices <= 0) return;
+
+    if (!Array.isArray(this.data.selectedProfessionPathSkills)) {
+      this.data.selectedProfessionPathSkills = [];
+    }
+    const idx = this.data.selectedProfessionPathSkills.indexOf(skillName);
+    if (idx >= 0) {
+      this.data.selectedProfessionPathSkills.splice(idx, 1);
+    } else if (maxChoices === 1) {
+      this.data.selectedProfessionPathSkills = [skillName];
+    } else {
+      if (this.data.selectedProfessionPathSkills.length >= maxChoices) {
+        ui.notifications.warn(`You may only select ${maxChoices} path bonus skill${maxChoices > 1 ? "s" : ""}.`);
+        return;
+      }
+      this.data.selectedProfessionPathSkills.push(skillName);
+    }
+    this.render();
+  }
+
   // ── Knave dual-profession handlers ──────────────────────────────────────────
 
   static _onSelectProfession2(event, target) {
@@ -1698,6 +1800,8 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     this.data.selectedProfessionId2 = id;
     if (cardId) this.data.expandedCardIds.add(cardId);
     this.data.selectedProfessionSkills2 = [];
+    this.data.selectedProfessionPathId2 = null;
+    this.data.selectedProfessionPathSkills2 = [];
     this.data.professionConfirmed2 = Boolean(id);
     this.render();
   }
@@ -1723,6 +1827,43 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
         return;
       }
       this.data.selectedProfessionSkills2.push(skillName);
+    }
+    this.render();
+  }
+
+  static _onSelectProfessionPath2(event, target) {
+    const pathId = target.dataset.pathId || target.closest("[data-path-id]")?.dataset.pathId;
+    if (!pathId) return;
+    if (this.data.selectedProfessionPathId2 !== pathId) {
+      this.data.selectedProfessionPathSkills2 = [];
+    }
+    this.data.selectedProfessionPathId2 = pathId;
+    this.render();
+  }
+
+  static _onToggleProfessionPathSkill2(event, target) {
+    const skillName = target.dataset.skill;
+    if (!skillName) return;
+    const prof = this.data.professions.find(p => p.id === this.data.selectedProfessionId2);
+    const parsed = prof ? (prof._cachedParsed || (prof._cachedParsed = parseProfessionData(prof))) : null;
+    const selectedPath = (parsed?.paths || []).find(p => p.id === this.data.selectedProfessionPathId2);
+    const maxChoices = selectedPath?.bonusSkillChoice?.count ?? 0;
+    if (maxChoices <= 0) return;
+
+    if (!Array.isArray(this.data.selectedProfessionPathSkills2)) {
+      this.data.selectedProfessionPathSkills2 = [];
+    }
+    const idx = this.data.selectedProfessionPathSkills2.indexOf(skillName);
+    if (idx >= 0) {
+      this.data.selectedProfessionPathSkills2.splice(idx, 1);
+    } else if (maxChoices === 1) {
+      this.data.selectedProfessionPathSkills2 = [skillName];
+    } else {
+      if (this.data.selectedProfessionPathSkills2.length >= maxChoices) {
+        ui.notifications.warn(`You may only select ${maxChoices} path bonus skill${maxChoices > 1 ? "s" : ""}.`);
+        return;
+      }
+      this.data.selectedProfessionPathSkills2.push(skillName);
     }
     this.render();
   }
@@ -1862,14 +2003,42 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       }
       const bg = this.data.backgrounds.find(b => b.id === this.data.selectedBackgroundId);
       const parsedBg = bg ? (bg._cachedParsed || (bg._cachedParsed = parseBackgroundData(bg))) : null;
-      if (!parsedBg?.hasNoProfession && !this.data.selectedProfessionId) {
-        ui.notifications.warn("Please select a Profession before completing character creation.");
-        return;
+      if (!parsedBg?.hasNoProfession) {
+        if (!this.data.selectedProfessionId) {
+          ui.notifications.warn("Please select a Profession before completing character creation.");
+          return;
+        }
+        const prof1 = this.data.professions.find(p => p.id === this.data.selectedProfessionId);
+        const parsedProf1 = prof1 ? (prof1._cachedParsed || (prof1._cachedParsed = parseProfessionData(prof1))) : null;
+        if (parsedProf1?.pathSelectionRank === 1 && parsedProf1?.paths?.length) {
+          const selectedPath1 = parsedProf1.paths.find(p => p.id === this.data.selectedProfessionPathId);
+          if (!selectedPath1) {
+            ui.notifications.warn(`Please choose a Rank 1 specialization path for ${prof1.name} before completing character creation.`);
+            return;
+          }
+          if (selectedPath1.bonusSkillChoice && (this.data.selectedProfessionPathSkills || []).length !== selectedPath1.bonusSkillChoice.count) {
+            ui.notifications.warn(`Please select ${selectedPath1.bonusSkillChoice.count} ${selectedPath1.bonusSkillChoice.label || "path bonus skill"} for ${selectedPath1.name} before completing character creation.`);
+            return;
+          }
+        }
       }
       if (parsedBg?.dualProfession) {
         if (!this.data.selectedProfessionId2 || this.data.selectedProfessionId2 === this.data.selectedProfessionId) {
           ui.notifications.warn("Please select two distinct Professions for the Knave background before completing character creation.");
           return;
+        }
+        const prof2 = this.data.professions.find(p => p.id === this.data.selectedProfessionId2);
+        const parsedProf2 = prof2 ? (prof2._cachedParsed || (prof2._cachedParsed = parseProfessionData(prof2))) : null;
+        if (parsedProf2?.pathSelectionRank === 1 && parsedProf2?.paths?.length) {
+          const selectedPath2 = parsedProf2.paths.find(p => p.id === this.data.selectedProfessionPathId2);
+          if (!selectedPath2) {
+            ui.notifications.warn(`Please choose a Rank 1 specialization path for ${prof2.name} before completing character creation.`);
+            return;
+          }
+          if (selectedPath2.bonusSkillChoice && (this.data.selectedProfessionPathSkills2 || []).length !== selectedPath2.bonusSkillChoice.count) {
+            ui.notifications.warn(`Please select ${selectedPath2.bonusSkillChoice.count} ${selectedPath2.bonusSkillChoice.label || "path bonus skill"} for ${selectedPath2.name} before completing character creation.`);
+            return;
+          }
         }
       }
 
@@ -2075,6 +2244,7 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
     // Profession skills
     const prof = this.data.professions.find(p => p.id === this.data.selectedProfessionId);
     const parsedProf = prof ? (prof._cachedParsed || (prof._cachedParsed = parseProfessionData(prof))) : null;
+    const selectedPath = (parsedProf?.paths || []).find(p => p.id === this.data.selectedProfessionPathId) || null;
     if (parsedProf) {
       for (const fSkill of parsedProf.fixedSkills) {
         const key = findSkillKey(fSkill.name);
@@ -2086,11 +2256,31 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
         const curVal = Number(skillUpdates[`system.skills.${key}.value`] ?? this.actor.system?.skills?.[key]?.value ?? 0);
         skillUpdates[`system.skills.${key}.value`] = curVal + parsedProf.choiceSkills.value;
       }
+      if (selectedPath) {
+        for (const pfSkill of selectedPath.fixedSkills || []) {
+          const key = findSkillKey(pfSkill.name);
+          if (key) {
+            const curVal = Number(skillUpdates[`system.skills.${key}.value`] ?? this.actor.system?.skills?.[key]?.value ?? 0);
+            skillUpdates[`system.skills.${key}.value`] = curVal + pfSkill.value;
+          }
+        }
+        if (selectedPath.bonusSkillChoice) {
+          const pathBonusVal = Number(selectedPath.bonusSkillChoice.value) || 0;
+          for (const pSkill of this.data.selectedProfessionPathSkills || []) {
+            const key = findSkillKey(pSkill);
+            if (key && pathBonusVal > 0) {
+              const curVal = Number(skillUpdates[`system.skills.${key}.value`] ?? this.actor.system?.skills?.[key]?.value ?? 0);
+              skillUpdates[`system.skills.${key}.value`] = curVal + pathBonusVal;
+            }
+          }
+        }
+      }
     }
 
     // Knave second profession skills
     const prof2 = parsedBg?.dualProfession ? this.data.professions.find(p => p.id === this.data.selectedProfessionId2) : null;
     const parsedProf2 = prof2 ? (prof2._cachedParsed || (prof2._cachedParsed = parseProfessionData(prof2))) : null;
+    const selectedPath2 = (parsedProf2?.paths || []).find(p => p.id === this.data.selectedProfessionPathId2) || null;
     if (parsedProf2) {
       for (const fSkill of parsedProf2.fixedSkills) {
         const key = findSkillKey(fSkill.name);
@@ -2101,6 +2291,25 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
         const key = findSkillKey(cSkill);
         const curVal = Number(skillUpdates[`system.skills.${key}.value`] ?? this.actor.system?.skills?.[key]?.value ?? 0);
         skillUpdates[`system.skills.${key}.value`] = curVal + parsedProf2.choiceSkills.value;
+      }
+      if (selectedPath2) {
+        for (const pfSkill of selectedPath2.fixedSkills || []) {
+          const key = findSkillKey(pfSkill.name);
+          if (key) {
+            const curVal = Number(skillUpdates[`system.skills.${key}.value`] ?? this.actor.system?.skills?.[key]?.value ?? 0);
+            skillUpdates[`system.skills.${key}.value`] = curVal + pfSkill.value;
+          }
+        }
+        if (selectedPath2.bonusSkillChoice) {
+          const pathBonusVal = Number(selectedPath2.bonusSkillChoice.value) || 0;
+          for (const pSkill of this.data.selectedProfessionPathSkills2 || []) {
+            const key = findSkillKey(pSkill);
+            if (key && pathBonusVal > 0) {
+              const curVal = Number(skillUpdates[`system.skills.${key}.value`] ?? this.actor.system?.skills?.[key]?.value ?? 0);
+              skillUpdates[`system.skills.${key}.value`] = curVal + pathBonusVal;
+            }
+          }
+        }
       }
     }
 
@@ -2169,9 +2378,23 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
       if (feature?.toObject) itemsToCreate.push(feature.toObject());
     }
 
+    const stampProfessionPath = (profObj, path) => {
+      if (!profObj || !path) return;
+      foundry.utils.setProperty(profObj, "flags.mythcraft-essence-sheet.professionTrack", path.id);
+      foundry.utils.setProperty(profObj, "flags.mythcraft-essence-sheet.professionTrackName", path.name);
+      const ranksHtml = path.ranks?.length
+        ? `<ul>${path.ranks.map(r => `<li><strong>Rank ${r.rank}:</strong> ${r.text}</li>`).join("")}</ul>`
+        : "";
+      const pathSection = `<hr><h4>Chosen Path: ${path.name}</h4><p>${path.summary || ""}</p>${ranksHtml}`;
+      const existingDesc = foundry.utils.getProperty(profObj, "system.description.value") || "";
+      foundry.utils.setProperty(profObj, "system.description.value", `${existingDesc}${pathSection}`);
+    };
+
     if (bg) itemsToCreate.push(bg.toObject());
     if (prof) {
-      itemsToCreate.push(prof.toObject());
+      const profObj = prof.toObject();
+      stampProfessionPath(profObj, selectedPath);
+      itemsToCreate.push(profObj);
       const professionBaseName = prof.name.replace(/ profession$/i, "").trim().toLowerCase();
       const rankOne = (this.data.allBopsDocs || []).find(item => item.name.toLowerCase().startsWith(`${professionBaseName}: rank 1`));
       if (rankOne) itemsToCreate.push(rankOne.toObject());
@@ -2179,7 +2402,9 @@ export default class CharacterCreationWizard extends HandlebarsApplicationMixin(
 
     // Knave second profession items
     if (prof2) {
-      itemsToCreate.push(prof2.toObject());
+      const profObj2 = prof2.toObject();
+      stampProfessionPath(profObj2, selectedPath2);
+      itemsToCreate.push(profObj2);
       const prof2BaseName = prof2.name.replace(/ profession$/i, "").trim().toLowerCase();
       const rankOne2 = (this.data.allBopsDocs || []).find(item => item.name.toLowerCase().startsWith(`${prof2BaseName}: rank 1`));
       if (rankOne2) itemsToCreate.push(rankOne2.toObject());

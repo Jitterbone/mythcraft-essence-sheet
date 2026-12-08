@@ -1,4 +1,4 @@
-﻿# MythCraft Essence Sheet (v0.9.1-hotfix) 📜✨
+﻿# MythCraft Essence Sheet (v0.9.2) 📜✨
 
 [![Latest Release](https://img.shields.io/github/v/release/Jitterbone/mythcraft-essence-sheet?style=flat&logo=github&logoColor=white&color=22c55e&label=Latest%20Release)](https://github.com/Jitterbone/mythcraft-essence-sheet/releases/latest)
 [![Foundry VTT](https://img.shields.io/badge/Foundry%20VTT-v14%20Verified-ff6400?style=flat)](https://foundryvtt.com)
@@ -227,6 +227,24 @@ A complete suite of elegant, high-readability alternate actor and item sheets fo
 ---
 
 ## 📝 Changelog
+
+### v0.9.2
+- **Magic School Resistances, DR/DT & NPC Tier 3 Actions**:
+  - Added **Arcane**, **Divine**, **Occult**, **Primal**, and **Psionic** magic school resistances (alongside **Cold**) to the Damage Modifications dialog and automated resistance/immunity/affinity/vulnerability matching against incoming spells and attacks from those magic schools.
+  - Fixed **Damage Reduction (DR)** and **Damage Threshold (DT)** saving, display, and automation on both NPC (`StringField`) and Character (`SchemaField`) sheets, with high-contrast DR/DT/Vulnerable badges.
+  - Added a dedicated **Tier 3 Actions** section on NPC sheets with turn-allowance parsing, combat turn highlighting, and `+ Add Tier 3` creation.
+- **Character Creation Wizard — Entertainer & Branching Profession Paths**:
+  - Added full **Entertainer** rules (with interactive **Artist** and **Performer** Rank 1 paths and `+3` bonus skill pickers) and synthesized missing canonical professions (**Entertainer**, **Blacksmith**) so they always appear in Stage 4.
+  - Added Rank 1 path selection for **Physician** (*Apothecary*, *Field Surgeon*, *Medical Doctor*, *Veterinarian*) and future path previews for **Blacksmith**, **Clergy**, and **Nomad**.
+  - Added standalone Spell compendium support, fixed lineage cross-contamination (`Elf`/`Half-Elf`, `Orc`/`Half-Orc`), applied lineage `baseSpeed` and `itemGrant` advancements, displayed background descriptions/requirements, and fixed finalize crashes (`min: -3` attributes, `END === -3` rolled HP, double-click lock).
+- **Level-Up, Talent Automation & Conditions Fixes**:
+  - Fixed Level-Up Max HP flag sync and Active Effect double-counting on HP, SP, Power Levels, and Attributes; validated before rolling HP dice; and wired consistent post-close `TalentGrantDialog` / `TalentSkillAllocationDialog` prompts across Wizard, Level-Up, and sheet drops.
+  - Fixed `ConditionsDialog` saving (which previously cleared all conditions due to `FormDataExtended` boolean checkboxes).
+  - Fixed skill-allocation ActiveEffects being disabled/purged when `talentAutomation` is toggled, restored unreachable `system.bonuses.*` keys, added `deleteItem` cleanup for granted talents, and limited talent chat tags to Class & Subclass from the Talent Library.
+- **Combat, Healing Rolls, Wallet, Performance & Foundry v14 Hardening**:
+  - Fixed healing spell roll cards (`APPLY HEALING` button and `mythcraft-hud` compatibility), double damage clicks, weapon AP double-deduction, Special AP (`system.ap.special`), Bleeding/Burning DoT routing through `applyActorDamage`, Siege Weapon DT/DR/Resistances, and natural tabletop coin spending in `WalletDialog`.
+  - Replaced `new Function` math evaluation with a safe arithmetic parser (`safeEvalMath`), hardened chat/dialog HTML against XSS, and enforced actor ownership checks on chat actions.
+  - Migrated Foundry v14 deprecations (`DialogV2`, `EffectChangeData.type`, `foundry.applications.instances`, `Roll#evaluate`, `FilePicker.implementation`) and dramatically reduced `prepareDerivedData` overhead.
 
 ### v0.9.1-hotfix
 - **Spell SP & AP Deduction Fix**:

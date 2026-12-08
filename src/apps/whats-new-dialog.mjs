@@ -17,14 +17,14 @@ export default class WhatsNewDialog extends HandlebarsApplicationMixin(Applicati
    * Version tracking constant for the Active Effect Engine & Talent Automation update.
    * Updating this constant will prompt users on subsequent major updates.
    */
-  static WHATS_NEW_VERSION = "0.9.1-beta";
+  static WHATS_NEW_VERSION = "0.9.2";
 
   static DEFAULT_OPTIONS = {
     id: "mythcraft-whats-new-dialog",
     classes: ["mythcraft-essence", "whats-new-dialog-window"],
     tag: "div",
     window: {
-      title: "MythCraft Essence — What's New: Active Effects & Talent Automation",
+      title: "MythCraft Essence — What's New in v0.9.2",
       icon: "fa-solid fa-sparkles",
       resizable: true,
       minimizable: false,

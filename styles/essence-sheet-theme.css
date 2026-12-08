@@ -1853,9 +1853,13 @@
   letter-spacing: 0.04em;
 }
 
-.essence-sheet .affinity-tag { color: #2ecc71; }
-.essence-sheet .immune-tag { color: var(--mc-gold); }
-.essence-sheet .resist-tag { color: var(--mc-teal-light); }
+.essence-sheet .dmg-tag-badge.affinity-tag { color: #2ecc71; }
+.essence-sheet .dmg-tag-badge.immune-tag { color: var(--mc-gold); }
+.essence-sheet .dmg-tag-badge.resist-tag { color: var(--mc-teal-light); }
+.essence-sheet .dmg-tag-badge.vuln-tag { color: #f87171; }
+.essence-sheet .dmg-tag-badge.dr-tag { color: #60a5fa; }
+.essence-sheet .dmg-tag-badge.dt-tag { color: #fbbf24; }
+.essence-sheet .dmg-tag-text { color: var(--mc-text-primary, #e2e8f0); }
 .essence-sheet .dmg-mod-summary-row {
   display: flex;
   align-items: center;
@@ -1869,6 +1873,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
+  color: var(--mc-text-primary, #e2e8f0);
 }
 
 .essence-sheet .dmg-tag-values {

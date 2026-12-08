@@ -42,6 +42,7 @@ import {
 import { parseTalentData } from "../features/compendium-parser.mjs";
 import { RestDialog } from "../features/rest-automation.mjs";
 import { getEnduranceThreshold } from "../features/hp-automation.mjs";
+import { parseDamageReduction } from "../features/damage-automation.mjs";
 import WalletDialog, {
   getActiveCurrencies,
   getActorCurrencyCount,
@@ -611,6 +612,9 @@ export async function rollItemDamage(actor, item, { isCrit = false, rollMode = n
   const flavorSuffix = notes.length ? ` (Includes ${notes.join(", ")})` : "";
 
   const primaryDamageType = isHealRoll ? "heal" : (damages[0]?.type || "sharp");
+  const spellMagicSource = isSpell
+    ? String(getSpellLibraryEntry(item)?.sourceKey || item.system?.magicSource || "").toLowerCase().trim()
+    : "";
   const rollKindLabel = isHealRoll ? "Healing" : game.i18n.localize("MYTHCRAFT.Roll.Damage");
 
   let healContent = undefined;
@@ -644,6 +648,7 @@ export async function rollItemDamage(actor, item, { isCrit = false, rollMode = n
         itemUuid: item.uuid,
         itemName: item.name,
         damageType: primaryDamageType,
+        magicSource: spellMagicSource || null,
         damages: damages.map((d, i) => ({ type: d.type || primaryDamageType, isHeal: Boolean(d.isHeal || isHealRoll), formula: d.formula, total: rolls[i]?.total })),
         type: isHealRoll ? "heal" : "damage",
         isHeal: isHealRoll,
@@ -3601,6 +3606,11 @@ export default class EssenceCharacterSheet extends CharacterSheet {
       psychic: { label: "Psychic", icon: "fas fa-brain" },
       radiant: { label: "Radiant", icon: "fas fa-sun" },
       sonic: { label: "Sonic", icon: "fas fa-volume-high" },
+      arcane: { label: "Arcane", icon: "fas fa-hat-wizard" },
+      divine: { label: "Divine", icon: "fas fa-sun" },
+      occult: { label: "Occult", icon: "fas fa-eye" },
+      primal: { label: "Primal", icon: "fas fa-leaf" },
+      psionic: { label: "Psionic", icon: "fas fa-brain" },
       all: { label: "All Damage", icon: "fas fa-asterisk" },
     };
 
@@ -3662,6 +3672,9 @@ export default class EssenceCharacterSheet extends CharacterSheet {
     });
     const vulnList = parseModString(sysDmg.vulnerable);
 
+    const parsedDr = parseDamageReduction(sysDmg.reduction);
+    const dtVal = Number(sysDmg.threshold?.threshold ?? sysDmg.threshold) || 0;
+
     context.damageSummary = {
       affinities,
       immunities,
@@ -3669,10 +3682,10 @@ export default class EssenceCharacterSheet extends CharacterSheet {
       resistList,
       vulnerable: sysDmg.vulnerable || "",
       vulnList,
-      drValue: Number(sysDmg.reduction?.value) || 0,
-      drBypasses: sysDmg.reduction?.bypasses || "",
-      threshold: Number(sysDmg.threshold) || 0,
-      hasAny: affinities.length > 0 || immunities.length > 0 || resistList.length > 0 || vulnList.length > 0 || !!sysDmg.resist || !!sysDmg.vulnerable || (Number(sysDmg.reduction?.value) > 0) || (Number(sysDmg.threshold) > 0),
+      drValue: parsedDr.value,
+      drBypasses: parsedDr.bypasses,
+      threshold: dtVal,
+      hasAny: affinities.length > 0 || immunities.length > 0 || resistList.length > 0 || vulnList.length > 0 || !!sysDmg.resist || !!sysDmg.vulnerable || (parsedDr.value > 0) || (dtVal > 0),
       armorResists: effectiveResistData.armorResists,
     };
 

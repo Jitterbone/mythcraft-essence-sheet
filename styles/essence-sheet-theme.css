@@ -10262,6 +10262,29 @@ button.mini-hand-tag.hand-and-a-half-drawer-toggle:hover {
   margin-bottom: 0;
 }
 
+.essence-npc-sheet .tier-3-block {
+  grid-column: 1 / -1;
+  border: 1px solid rgba(245, 158, 11, 0.38) !important;
+  background: linear-gradient(180deg, rgba(46, 26, 20, 0.42) 0%, #181b1f 48%) !important;
+  box-shadow: inset 0 1px 0 rgba(254, 235, 179, 0.14), 0 0 10px rgba(185, 28, 28, 0.14);
+}
+
+.essence-npc-sheet .tier-3-block .tier-header-bar {
+  background: linear-gradient(90deg, rgba(127, 29, 29, 0.45) 0%, rgba(180, 83, 9, 0.28) 55%, rgba(26, 29, 34, 0.85) 100%);
+  border: 1px solid rgba(254, 235, 179, 0.25);
+}
+
+.essence-npc-sheet .tier-3-block .tier-title i {
+  color: #fbbf24;
+  text-shadow: 0 0 6px rgba(251, 191, 36, 0.45);
+}
+
+.essence-npc-sheet .tier-3-block .tier-allowance-badge {
+  background: rgba(185, 28, 28, 0.25);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
 .essence-npc-sheet .tier-allowance-badge {
   background: rgba(245, 158, 11, 0.15);
   border: 1px solid rgba(245, 158, 11, 0.35);

@@ -21,11 +21,17 @@ const ALL_DAMAGE_TYPES = [
   { key: "radiant", label: "Radiant", icon: "fas fa-sun" },
   { key: "sonic", label: "Sonic", icon: "fas fa-volume-high" },
   { key: "soul", label: "Soul Damage", icon: "fas fa-ghost" },
+  { key: "arcane", label: "Arcane", icon: "fas fa-hat-wizard" },
+  { key: "divine", label: "Divine", icon: "fas fa-sun" },
+  { key: "occult", label: "Occult", icon: "fas fa-eye" },
+  { key: "primal", label: "Primal", icon: "fas fa-leaf" },
+  { key: "psionic", label: "Psionic", icon: "fas fa-brain" },
   { key: "all", label: "All Damage", icon: "fas fa-asterisk" },
 ];
 
 const TYPE_MAP = Object.fromEntries(ALL_DAMAGE_TYPES.map(t => [t.key, t]));
 import { calculateEffectiveResistances, getDonnedArmor } from "../features/equipment-automation.mjs";
+import { parseDamageReduction } from "../features/damage-automation.mjs";
 import { getActorCritHit, getActorCritFail } from "../features/luck-points.mjs";
 import { getSetting } from "../settings.mjs";
 
@@ -145,6 +151,16 @@ export default class DamageModificationDialog extends HandlebarsApplicationMixin
           { key: "sonic", label: "Sonic", icon: "fas fa-volume-high" },
         ],
       },
+      {
+        name: "Magic Schools",
+        types: [
+          { key: "arcane", label: "Arcane", icon: "fas fa-hat-wizard" },
+          { key: "divine", label: "Divine", icon: "fas fa-sun" },
+          { key: "occult", label: "Occult", icon: "fas fa-eye" },
+          { key: "primal", label: "Primal", icon: "fas fa-leaf" },
+          { key: "psionic", label: "Psionic", icon: "fas fa-brain" },
+        ],
+      },
     ];
 
     context.damageCategories = rawCategories.map(cat => ({
@@ -157,6 +173,12 @@ export default class DamageModificationDialog extends HandlebarsApplicationMixin
     }));
 
     context.availableDamageTypes = ALL_DAMAGE_TYPES;
+
+    // DR & DT (supports both Character object DR and NPC string DR)
+    const parsedDr = parseDamageReduction(actor.system?.damage?.reduction);
+    context.drValue = parsedDr.value;
+    context.drBypasses = parsedDr.bypasses;
+    context.dtValue = Number(actor.system?.damage?.threshold?.threshold ?? actor.system?.damage?.threshold) || 0;
 
     // Armor and Effective Resistances
     const donnedArmor = getDonnedArmor(actor);
@@ -274,7 +296,7 @@ export default class DamageModificationDialog extends HandlebarsApplicationMixin
    * @param {FormDataExtended} formData
    */
   static async #onSubmitForm(event, form, formData) {
-    const actor = this.actor;
+    const actor = this.document || this.actor;
     if (!actor) return;
 
     const rawData = formData.object;
@@ -323,18 +345,33 @@ export default class DamageModificationDialog extends HandlebarsApplicationMixin
     }
     const vulnString = vulnParts.join(", ");
 
+    const drVal = Math.max(0, Number(rawData["system.damage.reduction.value"]) || 0);
+    const drBypasses = String(rawData["system.damage.reduction.bypasses"] || "").trim();
+    const dtVal = Math.max(0, Number(rawData["system.damage.threshold"]) || 0);
+
+    const isStringDr = (
+      actor.type === "npc" ||
+      typeof actor.system?.damage?.reduction === "string" ||
+      actor.system?.schema?.fields?.damage?.fields?.reduction?.constructor?.name === "StringField"
+    );
+
     const updates = {
       "system.damage.affinity": affinities,
       "system.damage.immune": immunities,
       "system.damage.resist": resistString,
       "system.damage.vulnerable": vulnString,
-      "system.damage.reduction.value": Number(rawData["system.damage.reduction.value"]) || 0,
-      "system.damage.reduction.bypasses": rawData["system.damage.reduction.bypasses"] || "",
-      "system.damage.threshold": Number(rawData["system.damage.threshold"]) || 0,
+      "system.damage.threshold": dtVal,
       "system.critical.hit": Math.min(20, Math.max(10, Number(rawData["critBaseHit"]) || 20)),
       "system.critical.fail": Math.min(20, Math.max(1, Number(rawData["critBaseFail"]) || 1)),
       "flags.mythcraft-essence-sheet.critBonus": Math.max(0, Number(rawData["critBonus"]) || 0),
     };
+
+    if (isStringDr) {
+      updates["system.damage.reduction"] = drVal > 0 ? (drBypasses ? `${drVal} (${drBypasses})` : `${drVal}`) : "";
+    } else {
+      updates["system.damage.reduction.value"] = drVal;
+      updates["system.damage.reduction.bypasses"] = drBypasses;
+    }
 
     await actor.update(updates);
     ui.notifications.info(`Updated Damage & Critical Modifications for ${actor.name}`);

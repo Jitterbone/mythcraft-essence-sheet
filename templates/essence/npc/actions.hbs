@@ -1,6 +1,6 @@
 {{!-- ============================================================
      MythCraft Essence Sheet — Unified NPC Actions & Features Tab
-     Context: tier1Actions, tier2Actions, reactions, passives, enrichedActions, isPlay
+     Context: tier1Actions, tier2Actions, tier3Actions, reactions, passives, enrichedActions, isPlay
      ============================================================ --}}
 <section class="tab {{tab.cssClass}} npc-actions-tab" data-group="primary" data-tab="actions">
 
@@ -31,6 +31,9 @@
               <ul>
                 <li><i class="fas fa-chevron-right"></i> <strong>Move</strong> and take <strong>1</strong> Tier 1 action.</li>
                 <li><i class="fas fa-chevron-right"></i> Take <strong>1</strong> Tier 2 action.</li>
+                {{#if hasTier3Actions}}
+                  <li><i class="fas fa-chevron-right"></i> Take <strong>1</strong> Tier 3 action.</li>
+                {{/if}}
               </ul>
             </div>
           {{/if}}
@@ -315,6 +318,143 @@
         {{else}}
           <div class="empty-tier-box">
             <p class="empty-msg"><i class="fas fa-info-circle"></i> No Tier 2 actions configured.</p>
+          </div>
+        {{/if}}
+      </div>
+
+      {{!-- Tier 3 Full-Width Row --}}
+      <div class="npc-tier-block tier-3-block">
+        <div class="tier-header-bar">
+          <div class="tier-title">
+            <i class="fas fa-crown"></i>
+            <span>Tier 3 Actions</span>
+            <span class="tier-allowance-badge" title="Actions allowed per turn">{{#if tier3AllowanceLabel}}{{tier3AllowanceLabel}}{{else}}1 Action / Turn{{/if}}</span>
+          </div>
+          <button type="button"
+                  class="tier-add-btn"
+                  data-action="createTierAction"
+                  data-tier="3"
+                  title="Add Tier 3 Action">
+            <i class="fas fa-plus"></i> Add Tier 3
+          </button>
+        </div>
+
+        {{#if tier3Actions.length}}
+          <ul class="item-list npc-actions-list">
+            {{#each tier3Actions as |action|}}
+              <li class="item draggable item-row npc-action-card {{#if action.expanded}}expanded{{/if}} {{#if action.isGrayedOut}}turn-disabled{{/if}} {{#if action.isHighlighted}}reaction-highlighted{{/if}}"
+                  data-document-class="Item"
+                  data-item-id="{{action.item.id}}"
+                  {{#if action.isGrayedOut}}title="Not currently usable on this turn"{{/if}}
+                  {{#if action.isHighlighted}}title="⚡ Usable on this turn via Reaction call"{{/if}}>
+
+                <div class="action-card-main">
+                  <img class="item-img action-img"
+                       src="{{action.item.img}}"
+                       alt="{{action.item.name}}"
+                       data-action="viewDoc"
+                       data-document-class="Item"
+                       data-item-id="{{action.item.id}}" />
+
+                  <div class="action-info-col"
+                       data-action="toggleItemEmbed"
+                       data-document-class="Item"
+                       data-item-id="{{action.item.id}}">
+                    <div class="action-name-row">
+                      <span class="item-name action-name" title="{{action.item.name}}">{{action.item.name}}</span>
+                      {{#if action.isHighlighted}}
+                        <span class="reaction-call-badge" title="Called by Reaction"><i class="fas fa-bolt"></i> Reaction Option</span>
+                      {{/if}}
+                    </div>
+                    {{#if (or action.item.system.range action.item.system.uses.max)}}
+                      <div class="action-sub-tags">
+                        {{#if action.item.system.range}}
+                          <span class="action-sub-tag range-tag" title="Range">
+                            <i class="fas fa-bullseye"></i> {{action.item.system.range}}
+                          </span>
+                        {{/if}}
+                        {{#if action.item.system.uses.max}}
+                          <span class="action-sub-tag uses-tag" title="Uses">
+                            <i class="fas fa-sync-alt"></i> {{action.item.system.uses.value}}/{{action.item.system.uses.max}}
+                          </span>
+                        {{/if}}
+                      </div>
+                    {{/if}}
+                  </div>
+
+                  {{!-- Action Buttons Strip: Far Right --}}
+                  <div class="action-buttons-strip">
+                    {{#if action.hasAttack}}
+                      <button type="button"
+                              class="stat-btn atk-btn {{#unless action.expanded}}icon-only{{/unless}} roll-btn"
+                              data-action="rollAttack"
+                              data-item-id="{{action.item.id}}"
+                              title="Roll Attack Check ({{action.attackBonusDisplay}} vs {{action.defenseTarget}})">
+                        <i class="fas fa-dice-d20"></i>
+                        {{#if action.expanded}}<span>{{action.attackBonusDisplay}}</span>{{/if}}
+                      </button>
+                    {{/if}}
+
+                    {{#if action.hasDamage}}
+                      <button type="button"
+                              class="stat-btn dmg-btn {{#unless action.expanded}}icon-only{{/unless}} roll-btn"
+                              data-action="rollDamage"
+                              data-item-id="{{action.item.id}}"
+                              title="Roll Damage ({{action.damageFormula}})">
+                        <i class="fas fa-burst"></i>
+                        {{#if action.expanded}}<span>{{action.damageFormula}}</span>{{/if}}
+                      </button>
+                    {{/if}}
+
+                    <button type="button"
+                            class="item-control edit-btn"
+                            data-action="viewDoc"
+                            data-document-class="Item"
+                            data-item-id="{{action.item.id}}"
+                            title="Edit Action">
+                      <i class="fas fa-edit"></i>
+                    </button>
+                    <button type="button"
+                            class="item-control delete-btn"
+                            data-action="deleteDoc"
+                            data-document-class="Item"
+                            data-item-id="{{action.item.id}}"
+                            title="Delete Action">
+                      <i class="fas fa-trash"></i>
+                    </button>
+                    <button type="button"
+                            class="item-control expand-btn"
+                            data-action="toggleItemEmbed"
+                            data-document-class="Item"
+                            data-item-id="{{action.item.id}}"
+                            title="Toggle Action Description">
+                      <i class="fas fa-chevron-{{#if action.expanded}}up{{else}}down{{/if}}"></i>
+                    </button>
+                  </div>
+                </div>
+
+                {{!-- Expanded Drawer Details --}}
+                <div class="item-drawer-content action-drawer-content" style="{{#unless action.expanded}}display: none;{{/unless}}">
+                  {{#if action.defenseTarget}}
+                    <div class="action-drawer-defense-target" style="margin-bottom: 6px;">
+                      <span class="action-sub-tag def-tag def-{{action.defenseTarget}}" title="Target Defense: {{action.defenseTarget}}">
+                        <i class="fas fa-shield-halved"></i> Target Defense: vs {{action.defenseTarget}}
+                      </span>
+                    </div>
+                  {{/if}}
+                  {{#if action.descriptionHTML}}
+                    <div class="action-description-prose">{{{action.descriptionHTML}}}</div>
+                  {{else}}
+                    <p class="empty-desc-hint">No description provided for this action.</p>
+                  {{/if}}
+                </div>
+
+              </li>
+            {{/each}}
+          </ul>
+        {{else}}
+          <div class="empty-tier-box">
+            <p class="empty-msg"><i class="fas fa-info-circle"></i> No Tier 3 actions configured.</p>
           </div>
         {{/if}}
       </div>

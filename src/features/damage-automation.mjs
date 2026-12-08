@@ -14,6 +14,9 @@
 
 import { calculateEffectiveResistances } from "./equipment-automation.mjs";
 import { getSetting } from "../settings.mjs";
+import { getSpellLibraryEntry } from "../data/spell-library.mjs";
+
+export const MAGIC_SCHOOLS = ["arcane", "divine", "occult", "primal", "psionic"];
 
 export const DAMAGE_CATEGORIES = {
   physical: ["blunt", "sharp"],
@@ -40,15 +43,18 @@ export const DAMAGE_TYPE_TO_CATEGORY = {
  * Checks if a given modifier key (e.g. "physical", "sharp", "all") matches an incoming damage type (e.g. "sharp", "physical").
  * @param {string} entryKey - Key from resistance/immunity/affinity
  * @param {string} incomingType - Incoming damage type
+ * @param {object} [options]
+ * @param {boolean} [options.includeAll=true] - Whether "all" / "all damage" should match
  * @returns {boolean}
  */
-export function isDamageTypeMatch(entryKey, incomingType) {
+export function isDamageTypeMatch(entryKey, incomingType, { includeAll = true } = {}) {
   if (!entryKey || !incomingType) return false;
   const k = String(entryKey).toLowerCase().trim();
   const inc = String(incomingType).toLowerCase().trim();
 
   // 1. Exact match or global match
-  if (k === inc || k === "all" || k === "all damage") return true;
+  if (k === inc) return true;
+  if (includeAll && (k === "all" || k === "all damage")) return true;
 
   // 2. If incoming is a sub-type (e.g. "sharp"), check if entry is its category (e.g. "physical")
   const categoryOfIncoming = DAMAGE_TYPE_TO_CATEGORY[inc];
@@ -116,9 +122,10 @@ function isTypeInSet(typeSet, incomingType) {
  * Stacks if both specific and category modifiers are present!
  * @param {any} source 
  * @param {string} damageType 
+ * @param {object} [options]
  * @returns {number|null}
  */
-export function parseDamageTypeModifier(source, damageType) {
+export function parseDamageTypeModifier(source, damageType, options = {}) {
   if (!source || !damageType) return null;
   const targetType = String(damageType).toLowerCase().trim();
 
@@ -127,7 +134,7 @@ export function parseDamageTypeModifier(source, damageType) {
 
   const checkMatch = (key, val) => {
     if (!key) return;
-    if (isDamageTypeMatch(key, targetType)) {
+    if (isDamageTypeMatch(key, targetType, options)) {
       total += Number(val) || 1;
       found = true;
     }
@@ -166,7 +173,119 @@ export function parseDamageTypeModifier(source, damageType) {
 }
 
 /**
- * Checks if a bypass string matches any of the damage options (type, source, tags).
+ * Parses Damage Reduction (DR) from Character object (`{ value, bypasses }`),
+ * Number (`5`), or NPC string (`"5"`, `"DR 5"`, `"5 (Silver, Fire)"`, `"5 / Silver"`, `"5, bypassed by Silver"`).
+ * @param {any} rawReduction
+ * @returns {{ value: number, bypasses: string }}
+ */
+export function parseDamageReduction(rawReduction) {
+  if (rawReduction === null || rawReduction === undefined) {
+    return { value: 0, bypasses: "" };
+  }
+  if (typeof rawReduction === "number") {
+    return { value: Number.isFinite(rawReduction) ? Math.max(0, rawReduction) : 0, bypasses: "" };
+  }
+  if (typeof rawReduction === "object") {
+    return {
+      value: Math.max(0, Number(rawReduction.value) || 0),
+      bypasses: String(rawReduction.bypasses || "").trim(),
+    };
+  }
+  if (typeof rawReduction === "string") {
+    const str = rawReduction.trim();
+    if (!str) return { value: 0, bypasses: "" };
+    const numMatch = str.match(/(\d+)/);
+    if (!numMatch) return { value: 0, bypasses: "" };
+    const value = Math.max(0, parseInt(numMatch[1], 10) || 0);
+    let rest = str.slice(numMatch.index + numMatch[0].length).trim();
+
+    const parenMatch = rest.match(/^\(([^)]+)\)$/);
+    if (parenMatch) {
+      rest = parenMatch[1].trim();
+    } else {
+      rest = rest.replace(/^[/,;:\-—\s]+/, "").trim();
+    }
+
+    rest = rest.replace(/^(?:bypassed\s+by|bypass(?:es)?|except)\s*:?\s*/i, "").trim();
+    if (rest.startsWith("(") && rest.endsWith(")")) {
+      rest = rest.slice(1, -1).trim();
+    }
+
+    return { value, bypasses: rest };
+  }
+  return { value: 0, bypasses: "" };
+}
+
+/**
+ * Resolves the incoming MythCraft magic school ("arcane" | "divine" | "occult" | "primal" | "psionic" | "")
+ * from damage options, message flags/rolls, or the attacking spell/item.
+ * @param {object} [options={}]
+ * @returns {string}
+ */
+export function resolveIncomingMagicSchool(options = {}) {
+  if (!options || typeof options !== "object") return "";
+
+  const normalizeSchool = (raw) => {
+    if (!raw) return "";
+    const s = String(raw).toLowerCase().trim();
+    if (MAGIC_SCHOOLS.includes(s)) return s;
+    for (const school of MAGIC_SCHOOLS) {
+      if (new RegExp(`\\b${school}\\b`, "i").test(s)) return school;
+    }
+    return "";
+  };
+
+  // 1. Explicit options.magicSource / options.magicSchool
+  const direct = normalizeSchool(options.magicSource) || normalizeSchool(options.magicSchool);
+  if (direct) return direct;
+
+  // 2. options.type (if it matches a magic school)
+  const fromType = normalizeSchool(options.type);
+  if (fromType) return fromType;
+
+  // 3. Message flags or roll options
+  const fromMessage = normalizeSchool(options.message?.flags?.["mythcraft-essence-sheet"]?.magicSource)
+    || normalizeSchool(options.message?.rolls?.[0]?.options?.magicSource);
+  if (fromMessage) return fromMessage;
+
+  // 4. Attacker item / spell
+  const item = options.attackerWeapon;
+  if (item) {
+    const libEntry = getSpellLibraryEntry(item);
+    const fromLib = normalizeSchool(libEntry?.sourceKey) || normalizeSchool(libEntry?.magicSource);
+    if (fromLib) return fromLib;
+
+    const sys = item.system || {};
+    const fromSys = normalizeSchool(sys.magicSource)
+      || normalizeSchool(sys.source)
+      || normalizeSchool(sys.school)
+      || normalizeSchool(sys.aptitude);
+    if (fromSys) return fromSys;
+
+    const tags = sys.tags;
+    if (tags) {
+      if (typeof tags === "string") {
+        const fromTags = normalizeSchool(tags);
+        if (fromTags) return fromTags;
+      } else if (Array.isArray(tags) || tags instanceof Set) {
+        for (const t of tags) {
+          const fromTag = normalizeSchool(t);
+          if (fromTag) return fromTag;
+        }
+      } else if (typeof tags === "object") {
+        for (const [k, v] of Object.entries(tags)) {
+          const fromTag = typeof v === "string" ? normalizeSchool(v) : (v ? normalizeSchool(k) : "");
+          if (fromTag) return fromTag;
+        }
+      }
+    }
+  }
+
+  return "";
+}
+
+/**
+ * Checks if a bypass string matches any of the damage options (type, source, tags, magicSchool).
  * @param {string} bypasses - Raw bypass string (e.g. "Silver, Fire, Radiant")
  * @param {object} options - Damage options
  * @returns {boolean} True if bypassed
@@ -177,11 +296,17 @@ export function checkDRBypass(bypasses, options = {}) {
   if (!bypassList.length) return false;
 
   const dmgType = String(options.type || "").toLowerCase().trim();
-  const dmgSource = String(options.source || "").toLowerCase().trim();
+  const dmgSource = String(options.source || options.magicSource || "").toLowerCase().trim();
+  const dmgSchool = resolveIncomingMagicSchool(options);
   const dmgTags = Array.isArray(options.tags) ? options.tags.map(t => String(t).toLowerCase().trim()) : [];
 
   for (const bypass of bypassList) {
-    if (bypass === dmgType || bypass === dmgSource || dmgTags.includes(bypass)) {
+    if (
+      bypass === dmgType ||
+      bypass === dmgSource ||
+      (dmgSchool && (bypass === dmgSchool || bypass === "magic")) ||
+      dmgTags.includes(bypass)
+    ) {
       return true;
     }
   }
@@ -192,7 +317,7 @@ export function checkDRBypass(bypasses, options = {}) {
  * Calculate modified damage according to MythCraft rules.
  * @param {Actor} actor - Target actor
  * @param {number} rawDamage - Initial incoming damage amount
- * @param {object} options - Context (type, tags, source, ignoreResist, ignoreDR, etc.)
+ * @param {object} options - Context (type, tags, source, magicSource, ignoreResist, ignoreDR, etc.)
  * @returns {{ finalDamage: number, breakdown: string[] }}
  */
 export function calculateMythCraftDamage(actor, rawDamage, options = {}) {
@@ -200,14 +325,17 @@ export function calculateMythCraftDamage(actor, rawDamage, options = {}) {
   const sysDamage = actor.system?.damage || {};
   const sysResistances = actor.system?.resistances || {};
   const damageType = String(options.type || "").toLowerCase().trim();
-  const categoryType = DAMAGE_TYPE_TO_CATEGORY[damageType] || "";
+  const magicSchool = resolveIncomingMagicSchool(options);
+  const matchTypes = [damageType, ...(magicSchool && magicSchool !== damageType ? [magicSchool] : [])].filter(Boolean);
   const breakdown = [];
 
-  const typeLabel = damageType ? (damageType.charAt(0).toUpperCase() + damageType.slice(1)) : "Untyped";
-  breakdown.push(`Initial: ${damage} ${typeLabel}`);
+  const cap = (s) => s ? (s.charAt(0).toUpperCase() + s.slice(1)) : "";
+  const typeLabel = damageType ? cap(damageType) : "Untyped";
+  const schoolSuffix = (magicSchool && magicSchool !== damageType) ? ` [${cap(magicSchool)}]` : "";
+  breakdown.push(`Initial: ${damage} ${typeLabel}${schoolSuffix}`);
 
   // 1. Damage Threshold (DT) — supports character/NPC (system.damage.threshold) and Siege Weapon (system.threshold.value)
-  const dt = Number(sysDamage.threshold) || Number(actor.system?.threshold?.value) || 0;
+  const dt = Number(sysDamage.threshold?.threshold ?? sysDamage.threshold) || Number(actor.system?.threshold?.value) || 0;
   if (dt > 0) {
     if (damage < dt) {
       breakdown.push(`Below DT (${dt}) → 0`);
@@ -217,65 +345,80 @@ export function calculateMythCraftDamage(actor, rawDamage, options = {}) {
     }
   }
 
-  // 2. Immunity (Matches specific damage type, encompassing category, or all damage; supports Siege Weapon system.resistances.immune)
+  // 2. Immunity (Matches specific damage type, magic school, encompassing category, or all damage; supports Siege Weapon system.resistances.immune)
   const immuneSet = normalizeTypeSet(sysDamage.immune);
   if (sysResistances.immune) {
     for (const entry of normalizeTypeSet(sysResistances.immune)) {
       immuneSet.add(entry);
     }
   }
-  if (damageType && isTypeInSet(immuneSet, damageType)) {
-    const immuneSource = immuneSet.has(damageType) ? typeLabel : (categoryType && immuneSet.has(categoryType) ? `${categoryType.toUpperCase()} Immunity` : "All Damage Immunity");
-    breakdown.push(`Immune (${immuneSource}) → 0`);
-    return { finalDamage: 0, breakdown };
+  for (const t of matchTypes) {
+    if (isTypeInSet(immuneSet, t)) {
+      const cat = DAMAGE_TYPE_TO_CATEGORY[t] || "";
+      const immuneSource = immuneSet.has(t)
+        ? cap(t)
+        : (cat && immuneSet.has(cat) ? `${cat.toUpperCase()} Immunity` : "All Damage Immunity");
+      breakdown.push(`Immune (${immuneSource}) → 0`);
+      return { finalDamage: 0, breakdown };
+    }
   }
 
   // 3. Vulnerability (+X extra damage, disables DR; supports Siege Weapon system.resistances.vulnerable)
   let isVulnerable = false;
-  if (damageType) {
-    const vulnVal = parseDamageTypeModifier(sysDamage.vulnerable, damageType)
-      ?? parseDamageTypeModifier(sysResistances.vulnerable, damageType);
+  for (let i = 0; i < matchTypes.length; i++) {
+    const t = matchTypes[i];
+    const modOpts = { includeAll: i === 0 };
+    const vulnVal = parseDamageTypeModifier(sysDamage.vulnerable, t, modOpts)
+      ?? parseDamageTypeModifier(sysResistances.vulnerable, t, modOpts);
     if (vulnVal !== null && vulnVal > 0) {
       isVulnerable = true;
       damage += vulnVal;
-      breakdown.push(`Vulnerable (+${vulnVal}) → ${damage}`);
+      const labelSuffix = (i > 0 || matchTypes.length > 1) ? ` ${cap(t)}` : "";
+      breakdown.push(`Vulnerable${labelSuffix} (+${vulnVal}) → ${damage}`);
     }
   }
 
-  // 4. Affinity (Incoming Damage Halved - matches specific type, category, or all)
+  // 4. Affinity (Incoming Damage Halved - matches specific type, magic school, category, or all)
   const affinitySet = normalizeTypeSet(sysDamage.affinity);
-  if (damageType && isTypeInSet(affinitySet, damageType)) {
+  const matchedAffinityType = matchTypes.find(t => isTypeInSet(affinitySet, t));
+  if (matchedAffinityType) {
     const half = Math.floor(damage / 2);
-    breakdown.push(`Affinity (½) → ${half}`);
+    const affLabel = (matchedAffinityType !== damageType) ? `Affinity ${cap(matchedAffinityType)} (½)` : `Affinity (½)`;
+    breakdown.push(`${affLabel} → ${half}`);
     damage = half;
   }
 
   // 5. Resist (Subtracts resistance value from base actor + donned armor; supports Siege Weapon system.resistances.resist)
-  if (!options.ignoreResist && damageType) {
+  if (!options.ignoreResist && matchTypes.length > 0) {
     const effectiveResistData = calculateEffectiveResistances(actor);
     const resistSource = effectiveResistData.combinedString || sysDamage.resist || "";
-    const resistVal = parseDamageTypeModifier(resistSource, damageType)
-      ?? parseDamageTypeModifier(sysResistances.resist, damageType);
-    if (resistVal !== null && resistVal > 0) {
-      damage = Math.max(0, damage - resistVal);
-      breakdown.push(`Resist (-${resistVal}) → ${damage}`);
+    for (let i = 0; i < matchTypes.length; i++) {
+      const t = matchTypes[i];
+      const modOpts = { includeAll: i === 0 };
+      const resistVal = parseDamageTypeModifier(resistSource, t, modOpts)
+        ?? parseDamageTypeModifier(sysResistances.resist, t, modOpts);
+      if (resistVal !== null && resistVal > 0) {
+        damage = Math.max(0, damage - resistVal);
+        const labelSuffix = (i > 0 || matchTypes.length > 1) ? ` ${cap(t)}` : "";
+        breakdown.push(`Resist${labelSuffix} (-${resistVal}) → ${damage}`);
+      }
     }
   } else if (options.ignoreResist) {
     breakdown.push(`Ignores Resist`);
   }
 
-  // 6. Damage Reduction (DR) — supports character/NPC (system.damage.reduction) and Siege Weapon (system.reduction.value)
-  const reductionObj = (Number(sysDamage.reduction?.value) || 0) > 0
-    ? sysDamage.reduction
-    : (actor.system?.reduction || sysDamage.reduction || {});
-  const drVal = Number(reductionObj?.value) || 0;
+  // 6. Damage Reduction (DR) — supports Character object, NPC string, and Siege Weapon (system.reduction)
+  const parsedSysDr = parseDamageReduction(sysDamage.reduction);
+  const parsedSiegeDr = parseDamageReduction(actor.system?.reduction);
+  const effectiveDr = parsedSysDr.value > 0 ? parsedSysDr : parsedSiegeDr;
+  const drVal = effectiveDr.value;
   if (drVal > 0) {
     if (isVulnerable) {
       breakdown.push(`DR ignored (Vulnerable)`);
     } else if (options.ignoreResist || options.ignoreDR) {
       breakdown.push(`Ignores DR`);
     } else {
-      const isBypassed = checkDRBypass(reductionObj?.bypasses ?? sysDamage.reduction?.bypasses, options);
+      const isBypassed = checkDRBypass(effectiveDr.bypasses || parsedSysDr.bypasses, options);
       if (isBypassed) {
         breakdown.push(`DR bypassed`);
       } else {
@@ -572,6 +715,7 @@ export function initDamageAutomation() {
       } else {
         await applyActorDamage(actor, amount, {
           type: dmgType,
+          magicSource: message?.flags?.["mythcraft-essence-sheet"]?.magicSource || null,
           attackerActor,
           attackerWeapon,
           message,

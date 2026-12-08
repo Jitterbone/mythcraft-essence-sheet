@@ -25,6 +25,7 @@ import ActiveEffectManager from "../apps/active-effect-manager.mjs";
 import { getAllActorEffectsWithMeta, adjustDerivedSubmitData } from "../features/active-effect-engine.mjs";
 import { getSpellLibraryEntry, evaluateSpellScalingAndUpcharge } from "../data/spell-library.mjs";
 import { openImageFilePicker } from "../utils/sheet-helpers.mjs";
+import { parseDamageReduction } from "../features/damage-automation.mjs";
 
 
 
@@ -40,10 +41,10 @@ const WORD_TO_NUM = {
 };
 
 /**
- * Parses turn action allowances (Tier 1 and Tier 2) from an NPC's Turn Action Economy text/HTML.
+ * Parses turn action allowances (Tier 1, Tier 2, and Tier 3) from an NPC's Turn Action Economy text/HTML.
  *
  * @param {string} actionsHTMLOrText - The raw HTML or text from actor.system.actions.
- * @returns {{ tier1Allowance: number, tier1AllowanceLabel: string, tier2Allowance: number, tier2AllowanceLabel: string }}
+ * @returns {{ tier1Allowance: number, tier1AllowanceLabel: string, tier2Allowance: number, tier2AllowanceLabel: string, tier3Allowance: number, tier3AllowanceLabel: string }}
  */
 export function parseNpcActionAllowances(actionsHTMLOrText) {
   if (!actionsHTMLOrText) {
@@ -52,6 +53,8 @@ export function parseNpcActionAllowances(actionsHTMLOrText) {
       tier1AllowanceLabel: "1 Action / Turn",
       tier2Allowance: 1,
       tier2AllowanceLabel: "1 Action / Turn",
+      tier3Allowance: 1,
+      tier3AllowanceLabel: "1 Action / Turn",
     };
   }
 
@@ -77,6 +80,12 @@ export function parseNpcActionAllowances(actionsHTMLOrText) {
     new RegExp(`Tier\\s*2[^.]*?(${numPattern})\\s+actions?`, "gi"),
   ];
 
+  const t3Patterns = [
+    new RegExp(`(?:take|use|gain)\\s+(?:up\\s+to\\s+)?(${numPattern})\\s+Tier\\s*3\\s+actions?`, "gi"),
+    new RegExp(`(${numPattern})\\s+Tier\\s*3\\s+actions?`, "gi"),
+    new RegExp(`Tier\\s*3[^.]*?(${numPattern})\\s+actions?`, "gi"),
+  ];
+
   const extractMax = (patterns) => {
     let max = 0;
     for (const pat of patterns) {
@@ -94,12 +103,15 @@ export function parseNpcActionAllowances(actionsHTMLOrText) {
 
   const t1Max = extractMax(t1Patterns);
   const t2Max = extractMax(t2Patterns);
+  const t3Max = extractMax(t3Patterns);
 
   return {
     tier1Allowance: t1Max,
     tier1AllowanceLabel: `${t1Max} ${t1Max === 1 ? "Action" : "Actions"} / Turn`,
     tier2Allowance: t2Max,
     tier2AllowanceLabel: `${t2Max} ${t2Max === 1 ? "Action" : "Actions"} / Turn`,
+    tier3Allowance: t3Max,
+    tier3AllowanceLabel: `${t3Max} ${t3Max === 1 ? "Action" : "Actions"} / Turn`,
   };
 }
 
@@ -1177,6 +1189,7 @@ export default class EssenceNPCSheet extends NPCSheet {
       ];
       const rawTier1 = [];
       const rawTier2 = [];
+      const rawTier3 = [];
       const reactions = [];
       const passives = [];
 
@@ -1233,17 +1246,19 @@ export default class EssenceNPCSheet extends NPCSheet {
         } else if (hasExplicitReactionCategory) {
           reactions.push(entry);
         } else if (hasExplicitActionCategory || isWeapon) {
-          if (tier === 2) rawTier2.push(entry);
+          if (tier >= 3) rawTier3.push(entry);
+          else if (tier === 2) rawTier2.push(entry);
           else rawTier1.push(entry);
         } else if (hasAttack || hasSave || hasDamage) {
-          if (tier === 2) rawTier2.push(entry);
+          if (tier >= 3) rawTier3.push(entry);
+          else if (tier === 2) rawTier2.push(entry);
           else rawTier1.push(entry);
         } else {
           passives.push(entry);
         }
       }
 
-      // Collect all reaction descriptions, names, and triggers to detect calls to Tier 1/2 actions or exploit reactions
+      // Collect all reaction descriptions, names, and triggers to detect calls to Tier 1/2/3 actions or exploit reactions
       const reactionTexts = reactions.map(r => {
         const n = (r.item.name || "").toLowerCase();
         const d = (r.item.system?.description?.value ?? r.item.system?.description ?? "").toLowerCase();
@@ -1255,7 +1270,7 @@ export default class EssenceNPCSheet extends NPCSheet {
       const hasExploitReaction = /\b(exploit|opportunity)\b/i.test(reactionTexts);
 
       // Evaluate turn-based graying out and reaction call highlighting
-      for (const action of [...rawTier1, ...rawTier2]) {
+      for (const action of [...rawTier1, ...rawTier2, ...rawTier3]) {
         const actionName = (action.item.name || "").toLowerCase().trim();
         const isCalledByReaction = hasExploitReaction || (actionName.length > 2 && reactionTexts.includes(actionName));
 
@@ -1293,13 +1308,17 @@ export default class EssenceNPCSheet extends NPCSheet {
       context.tier1AllowanceLabel = allowances.tier1AllowanceLabel;
       context.tier2Allowance = allowances.tier2Allowance;
       context.tier2AllowanceLabel = allowances.tier2AllowanceLabel;
+      context.tier3Allowance = allowances.tier3Allowance;
+      context.tier3AllowanceLabel = allowances.tier3AllowanceLabel;
 
       context.tier1Actions = rawTier1;
       context.tier2Actions = rawTier2;
+      context.tier3Actions = rawTier3;
       context.reactions = reactions;
       context.passives = passives;
       context.hasTier1Actions = rawTier1.length > 0;
       context.hasTier2Actions = rawTier2.length > 0;
+      context.hasTier3Actions = rawTier3.length > 0;
       context.hasReactions = reactions.length > 0;
       context.hasPassives = passives.length > 0;
       context.inActiveCombat = inActiveCombat;
@@ -1678,6 +1697,11 @@ export default class EssenceNPCSheet extends NPCSheet {
       psychic: { label: "Psychic", icon: "fas fa-brain" },
       radiant: { label: "Radiant", icon: "fas fa-sun" },
       sonic: { label: "Sonic", icon: "fas fa-volume-high" },
+      arcane: { label: "Arcane", icon: "fas fa-hat-wizard" },
+      divine: { label: "Divine", icon: "fas fa-sun" },
+      occult: { label: "Occult", icon: "fas fa-eye" },
+      primal: { label: "Primal", icon: "fas fa-leaf" },
+      psionic: { label: "Psionic", icon: "fas fa-brain" },
       all: { label: "All Damage", icon: "fas fa-asterisk" },
     };
 
@@ -1727,6 +1751,9 @@ export default class EssenceNPCSheet extends NPCSheet {
     const resistList = parseModString(sysDmg.resist);
     const vulnList = parseModString(sysDmg.vulnerable);
 
+    const parsedDr = parseDamageReduction(sysDmg.reduction);
+    const threshold = Number(sysDmg.threshold?.threshold ?? sysDmg.threshold) || 0;
+
     context.damageSummary = {
       affinities,
       immunities,
@@ -1734,10 +1761,10 @@ export default class EssenceNPCSheet extends NPCSheet {
       resistList,
       vulnerable: sysDmg.vulnerable || "",
       vulnList,
-      drValue: Number(sysDmg.reduction?.value) || 0,
-      drBypasses: sysDmg.reduction?.bypasses || "",
-      threshold: Number(sysDmg.threshold?.threshold ?? sysDmg.threshold) || 0,
-      hasAny: affinities.length > 0 || immunities.length > 0 || resistList.length > 0 || vulnList.length > 0 || !!sysDmg.resist || !!sysDmg.vulnerable || (Number(sysDmg.reduction?.value) > 0) || (Number(sysDmg.threshold?.threshold ?? sysDmg.threshold) > 0),
+      drValue: parsedDr.value,
+      drBypasses: parsedDr.bypasses,
+      threshold,
+      hasAny: affinities.length > 0 || immunities.length > 0 || resistList.length > 0 || vulnList.length > 0 || !!sysDmg.resist || !!sysDmg.vulnerable || parsedDr.value > 0 || threshold > 0,
     };
 
 
